@@ -85,6 +85,10 @@ async function main() {
   assert.equal(htmlRes.headers.get('x-frame-options'), null, 'Must not forward GitHub X-Frame-Options deny');
   const html = await htmlRes.text();
   assert.ok(html.includes('<div id="root"></div>'), 'HTML must contain React root mount');
+  assert.equal(/<(?:meta|link)[a-z]/i.test(html), false, 'HTML meta/link tags must not be concatenated without whitespace');
+
+  const faviconRes = await dispatch(`${origin}/favicon.ico`);
+  assert.equal(faviconRes.status, 200);
 
   const headRes = await dispatch(`${origin}/`, { method: 'HEAD' });
   assert.equal(headRes.status, 200);

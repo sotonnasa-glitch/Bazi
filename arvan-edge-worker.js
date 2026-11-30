@@ -214,6 +214,19 @@ async function handleRequest(request) {
     );
   }
 
+  if (path === "/favicon.ico") {
+    const svg =
+      "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><circle cx='32' cy='32' r='30' fill='#0ea5e9'/><path d='M10 46c8-8 36-8 44 0-5 7-13 12-22 12S15 53 10 46z' fill='#f59e0b'/><path d='M30 42c0-10 2-18 4-24' stroke='#92400e' stroke-width='4' stroke-linecap='round' fill='none'/><path d='M34 18c-8-4-14 0-16 5 6-1 11 0 16-5zm0 0c8-4 14 0 16 5-6-1-11 0-16-5zm0 0c-3-8 3-12 8-10-4 2-6 5-8 10z' fill='#16a34a'/></svg>";
+    return new Response(request.method === "HEAD" ? null : svg, {
+      status: 200,
+      headers: {
+        "content-type": "image/svg+xml; charset=utf-8",
+        "cache-control": "public, max-age=86400",
+        "x-content-type-options": "nosniff",
+      },
+    });
+  }
+
   if (!EMBEDDED_ASSETS || !EMBEDDED_ASSETS["/index.html"]) {
     return new Response(
       "Arvan Edge bundle not generated yet. Run `npm run build && npm run build:arvan` and deploy dist/arvan-edge-worker.js.",
