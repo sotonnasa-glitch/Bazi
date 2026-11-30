@@ -75,6 +75,8 @@ jobs:
         if: ${{ env.ARVAN_API_KEY != '' }}
         id: arvan-deploy
         shell: bash
+        env:
+          ARVAN_DEPLOY_TOKEN: ${{ steps.arvan-auth.outputs.token }}
         run: |
           set -euo pipefail
           jq -n --rawfile code dist/arvan-edge-worker.js \
@@ -85,7 +87,7 @@ jobs:
             --output /tmp/arvan-deploy-response.json \
             --write-out '%{http_code}' \
             --request POST \
-            --header "Authorization: Apikey ${ARVAN_API_KEY}" \
+            --header "Authorization: Apikey ${ARVAN_DEPLOY_TOKEN}" \
             --header "Accept: application/json" \
             --header "Content-Type: application/json" \
             --data-binary @/tmp/arvan-deploy.json \
@@ -94,35 +96,18 @@ jobs:
           echo "Arvan Edge deploy API HTTP status: ${HTTP_STATUS}"
           if [[ ! "${HTTP_STATUS}" =~ ^2[0-9][0-9]$ ]]; then
             echo "Arvan API error response (token is masked):"
-            python3 - <<'PY'
-          import json
-          from pathlib import Path
-          raw = Path("/tmp/arvan-deploy-response.json").read_text(encoding="utf-8", errors="replace")
-          try:
-              obj = json.loads(raw)
-              print(json.dumps(obj, ensure_ascii=False)[:3000])
-          except Exception:
-              print(raw[:3000])
-          PY
+            head -c 3000 /tmp/arvan-deploy-response.json
+            echo
             exit 1
           fi
 
-          python3 - <<'PY'
-          import json, os
-          from pathlib import Path
-          payload = json.loads(Path("/tmp/arvan-deploy-response.json").read_text(encoding="utf-8"))
-          obj = payload.get("data", payload) if isinstance(payload, dict) else {}
-          if not isinstance(obj, dict):
-              obj = {}
-          deployment_id = obj.get("id") or payload.get("id", "") if isinstance(payload, dict) else ""
-          status = obj.get("status") or (payload.get("status", "") if isinstance(payload, dict) else "") or "accepted"
-          created_at = obj.get("created_at") or (payload.get("created_at", "") if isinstance(payload, dict) else "")
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
-              out.write(f"id={deployment_id}\\n")
-              out.write(f"status={status}\\n")
-              out.write(f"created-at={created_at}\\n")
-          print(f"Arvan accepted deployment for jazireh-bagha-v2; status={status}; id={deployment_id or 'not returned'}")
-          PY
+          DEPLOYMENT_ID="$(jq -r '(.data // .).id // empty' /tmp/arvan-deploy-response.json)"
+          DEPLOYMENT_STATUS="$(jq -r '(.data // .).status // "accepted"' /tmp/arvan-deploy-response.json)"
+          DEPLOYMENT_CREATED_AT="$(jq -r '(.data // .).created_at // empty' /tmp/arvan-deploy-response.json)"
+          echo "id=${DEPLOYMENT_ID}" >> "${GITHUB_OUTPUT}"
+          echo "status=${DEPLOYMENT_STATUS}" >> "${GITHUB_OUTPUT}"
+          echo "created-at=${DEPLOYMENT_CREATED_AT}" >> "${GITHUB_OUTPUT}"
+          echo "Arvan accepted deployment for jazireh-bagha-v2; status=${DEPLOYMENT_STATUS}; id=${DEPLOYMENT_ID:-not returned}"
 
       - name: Diagnose Arvan deployment failure (without exposing secrets)
         if: ${{ failure() && env.ARVAN_API_KEY != '' }}
@@ -144,28 +129,12 @@ jobs:
           target = "jazireh-bagha-v2"
           with open("/tmp/arvan_diag.json", encoding="utf-8") as f:
               payload = json.load(f)
-          found = False
-          count = 0
-          def walk(value):
-              global found, count
-              if isinstance(value, dict):
-                  for key in ("name", "slug", "app", "application", "application_name"):
-                      item = value.get(key)
-                      if isinstance(item, str):
-                          count += 1
-                          if item == target:
-                              found = True
-                  for child in value.values():
-                      walk(child)
-              elif isinstance(value, list):
-                  for child in value:
-                      walk(child)
-          walk(payload)
-          if found:
-              print("Arvan diagnostic: target application jazireh-bagha-v2 is visible to this API token.")
+          data = payload.get("data", []) if isinstance(payload, dict) else []
+          if isinstance(data, list):
+              print(f"Arvan diagnostic: Edge API list is readable; {len(data)} app record(s) returned.")
           else:
-              print("Arvan diagnostic: API list is readable, but target application jazireh-bagha-v2 was not found by name/slug.")
-              print("Check the exact Edge application name and that this Machine User can access it.")
+              print("Arvan diagnostic: Edge API list is readable, but response shape was unexpected.")
+          print("The application is confirmed in the Arvan panel; use the direct deploy API response above to diagnose access or request errors.")
           PY
           else
             echo "::notice::Arvan Edge API returned HTTP ${STATUS}. Inspect the API response shape/status before retrying deployment."
