@@ -5,6 +5,7 @@ import {
   computeCompassSnapshot,
   computeHeadingDeg,
   cycleCompassPinMode,
+  getCardinalDirectionEn,
   getCardinalDirectionFa,
 } from './compass';
 import { CONFIG } from './config';
@@ -20,18 +21,22 @@ test('computeHeadingDeg and cardinal labels match ThreeScene playerYaw conventio
   const northHeading = computeHeadingDeg(Math.PI);
   assert.equal(Math.round(northHeading), 0);
   assert.equal(getCardinalDirectionFa(northHeading), 'شمال');
+  assert.equal(getCardinalDirectionEn(northHeading), 'North');
 
   const eastHeading = computeHeadingDeg(Math.PI / 2);
   assert.equal(Math.round(eastHeading), 90);
   assert.equal(getCardinalDirectionFa(eastHeading), 'شرق');
+  assert.equal(getCardinalDirectionEn(eastHeading), 'East');
 
   const southHeading = computeHeadingDeg(0);
   assert.equal(Math.round(southHeading), 180);
   assert.equal(getCardinalDirectionFa(southHeading), 'جنوب');
+  assert.equal(getCardinalDirectionEn(southHeading), 'South');
 
   const westHeading = computeHeadingDeg(-Math.PI / 2);
   assert.equal(Math.round(westHeading), 270);
   assert.equal(getCardinalDirectionFa(westHeading), 'غرب');
+  assert.equal(getCardinalDirectionEn(westHeading), 'West');
 });
 
 test('cycleCompassPinMode steps cleanly across all destinations and wraps back to auto', () => {
@@ -80,7 +85,7 @@ test('computeCompassSnapshot auto-prioritizes camp at night, temple when bones c
   assert.equal(boatReady.activeTarget.id, 'boat');
 });
 
-test('computeCompassSnapshot surfaces nearby stalker/predator threat bearing within 36m', () => {
+test('computeCompassSnapshot provides Persian target labels, English cardinal info, and no threat/danger alerts', () => {
   const snap = computeCompassSnapshot({
     playerX: 0,
     playerZ: 0,
@@ -95,8 +100,9 @@ test('computeCompassSnapshot surfaces nearby stalker/predator threat bearing wit
     },
   });
   assert.equal(snap.activeTarget.id, 'volcano');
-  assert.ok(snap.threat);
-  assert.equal(snap.threat.bearingDeg, 90);
-  assert.equal(snap.threat.distanceM, 15);
-  assert.equal(snap.threat.isStalker, true);
+  assert.equal(snap.activeTarget.labelFa, 'قله آتشفشان');
+  assert.equal(snap.activeTarget.labelEn, 'Volcano');
+  assert.equal(snap.cardinalFa, 'شمال');
+  assert.equal(snap.cardinalEn, 'North');
+  assert.equal(snap.threat, null);
 });

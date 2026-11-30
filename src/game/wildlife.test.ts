@@ -4,6 +4,7 @@ import { CONFIG } from './config';
 import {
   ANIMAL_SPECIES,
   createWildlifeState,
+  damageAnimalActor,
   getAnimalSpecies,
   markAnimalHunted,
   stepWildlifeSystem,
@@ -273,4 +274,30 @@ test('masked_stalker ambusher hides across multiple island regions both day and 
   assert.equal(strikeNight.predatorStrikes[0].speciesId, 'masked_stalker');
 });
 
+test('damageAnimalActor knockback respects terrain bounds near ocean shoreline', () => {
+  const world = generateIslandWorld('wildlife-knockback-bounds');
+  const wildlife = createWildlifeState(world, world.seed);
+  const boar = wildlife.actors.find((a) => a.speciesId === 'boar');
+  assert.ok(boar);
+
+  // Place boar just inland from southern ocean edge and strike from inland toward sea
+  let shoreX = 0;
+  let shoreZ = 0;
+  for (let z = 30; z <= 95; z += 0.5) {
+    const h = groundHeightAt(0, z, world);
+    if (h >= 0.14 && h <= 0.32) {
+      shoreX = 0;
+      shoreZ = z;
+      break;
+    }
+  }
+  boar.x = shoreX;
+  boar.z = shoreZ;
+  boar.hp = 5;
+  boar.maxHp = 5;
+
+  damageAnimalActor(boar, 1, shoreX, shoreZ - 2.0, world);
+  const hAfter = groundHeightAt(boar.x, boar.z, world);
+  assert.ok(hAfter >= 0.1, `land animal must not be knocked into deep ocean (h=${hAfter})`);
+});
 

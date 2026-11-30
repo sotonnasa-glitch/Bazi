@@ -11,6 +11,7 @@ import {
   type DayPhase,
   type GameMode,
   type GameOutcome,
+  type SkillId,
   type StrangeLandmarkId,
   type WeaponId,
   type WeatherKind,
@@ -183,6 +184,10 @@ const INITIAL_HUD: HudSnapshot = {
   shells: 0,
   energy: CONFIG.PLAYER.MAX_ENERGY,
   maxEnergy: CONFIG.PLAYER.MAX_ENERGY,
+  hunger: CONFIG.PLAYER.MAX_HUNGER,
+  maxHunger: CONFIG.PLAYER.MAX_HUNGER,
+  isHungry: false,
+  isStarving: false,
   backpackUsed: 0,
   backpackCapacity: CONFIG.PLAYER.BACKPACK_CAPACITY,
   biome: 'center',
@@ -319,6 +324,7 @@ export default function App() {
   const [flyingIcons, setFlyingIcons] = useState<FlyingIconAnim[]>([]);
   const [toastText, setToastText] = useState<string | null>(null);
   const [activeModal, setActiveModal] = useState<'wildlife' | 'workshop' | 'settings' | null>(null);
+  const [workshopTab, setWorkshopTab] = useState<'craft' | 'skills'>('craft');
   const [wildlifeFilter, setWildlifeFilter] = useState<AnimalCategory | 'all'>('all');
   const [wildlifeDifficulty, setWildlifeDifficultyState] = useState<WildlifeDifficulty>('normal');
   const [muted, setMuted] = useState(false);
@@ -336,6 +342,10 @@ export default function App() {
   useEffect(() => {
     document.body.dataset.state = outcome !== 'playing' ? 'gameover' : screen;
   }, [screen, outcome]);
+
+  useEffect(() => {
+    controllerRef.current?.setPaused(activeModal !== null);
+  }, [activeModal]);
 
   const showToast = useCallback((text: string) => {
     setToastText(text);
@@ -475,21 +485,43 @@ export default function App() {
     };
   }, [triggerFlyIcon, showToast]);
 
-  const handleStartMode = useCallback((mode: GameMode, forceNewIsland = false) => {
-    soundEngine.playClick();
-    if (document.activeElement instanceof HTMLElement) {
-      document.activeElement.blur();
+  const clearTransientUi = useCallback(() => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
     }
-    setOutcome('playing');
-    controllerRef.current?.startRun(mode, forceNewIsland);
-    setSavedRun(null);
+    if (damageFlashTimerRef.current !== null) {
+      window.clearTimeout(damageFlashTimerRef.current);
+      damageFlashTimerRef.current = null;
+    }
+    setToastText(null);
+    setFlyingIcons([]);
+    setDamageNumbers([]);
+    setCombatPopups([]);
+    setDamageFlash(false);
+    setActiveModal(null);
   }, []);
+
+  const handleStartMode = useCallback(
+    (mode: GameMode, forceNewIsland = false) => {
+      soundEngine.playClick();
+      if (document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur();
+      }
+      clearTransientUi();
+      setOutcome('playing');
+      controllerRef.current?.startRun(mode, forceNewIsland);
+      setSavedRun(null);
+    },
+    [clearTransientUi]
+  );
 
   const handleResumeSavedRun = useCallback(() => {
     soundEngine.playClick();
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
+    clearTransientUi();
     setOutcome('playing');
     const ok = controllerRef.current?.resumeSavedRun() ?? false;
     if (!ok) {
@@ -497,18 +529,18 @@ export default function App() {
       setSavedRun(null);
       showToast('فایل ذخیره معتبری پیدا نشد');
     }
-  }, [showToast]);
+  }, [clearTransientUi, showToast]);
 
   const handleReturnToMenu = useCallback(() => {
     soundEngine.playModalClose();
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
-    setActiveModal(null);
+    clearTransientUi();
     setOutcome('playing');
     controllerRef.current?.returnToMenu();
     setSavedRun(controllerRef.current?.getSavedRunSummary() ?? null);
-  }, []);
+  }, [clearTransientUi]);
 
   const handleJoystickChange = useCallback((dx: number, dy: number) => {
     controllerRef.current?.setJoystickInput(dx, dy);
@@ -571,6 +603,12 @@ export default function App() {
     }
   }, []);
 
+  const handleUpgradeSkill = useCallback((skillId: SkillId) => {
+    if (!controllerRef.current?.upgradeSkill(skillId)) {
+      soundEngine.playError();
+    }
+  }, []);
+
   const handleInteract = useCallback(() => {
     soundEngine.playClick();
     controllerRef.current?.interact();
@@ -619,20 +657,26 @@ export default function App() {
         soundEngine.playModalClose();
         setActiveModal(null);
       } else if (screen === 'title' && !activeModal && (event.key === 'Enter' || event.key === ' ')) {
+        const target = event.target;
+        if (target instanceof HTMLElement && target.closest('button, a, input, select')) {
+          return;
+        }
         event.preventDefault();
         handleStartMode('normal', false);
-      } else if (screen === 'playing' && event.key === 'Escape') {
+      } else if (screen === 'playing' && outcome === 'playing' && !activeModal && event.key === 'Escape') {
         event.preventDefault();
-        handleReturnToMenu();
-      } else if (screen === 'playing' && !activeModal && event.code === 'KeyE') {
+        soundEngine.playModalOpen();
+        setActiveModal('settings');
+      } else if (screen === 'playing' && outcome === 'playing' && !activeModal && event.code === 'KeyE') {
         handleEatFood();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [screen, activeModal, handleStartMode, handleReturnToMenu, handleEatFood]);
+  }, [screen, outcome, activeModal, handleStartMode, handleEatFood]);
 
   const energyRatio = Math.max(0, Math.min(1, hud.energy / Math.max(1, hud.maxEnergy)));
+  const hungerRatio = Math.max(0, Math.min(1, hud.hunger / Math.max(1, hud.maxHunger)));
   const backpackFull = hud.backpackUsed >= hud.backpackCapacity;
   const discoveredSet = useMemo(() => new Set(hud.discoveredAnimals), [hud.discoveredAnimals]);
 
@@ -669,8 +713,18 @@ export default function App() {
     };
   } else if (hud.backpackFullBlocked) {
     survivalNotice = { text: 'کوله پر شد! کنار آتش کمپ خالی کن', tone: 'warn' };
+  } else if (hud.isStarving) {
+    survivalNotice = {
+      text: 'گرسنگی شدید! فوری غذا بخور وگرنه انرژی تمام می‌شود',
+      tone: 'warn',
+    };
   } else if (hud.lowEnergyBlocked) {
     survivalNotice = { text: 'انرژی کم است! غذا بخور یا کنار آتش روشن بمان', tone: 'warn' };
+  } else if (hud.isHungry) {
+    survivalNotice = {
+      text: 'گرسنه‌ات شده! توت، موز یا غذای کبابی بخور',
+      tone: 'warn',
+    };
   } else if (hud.activeAction === 'chop') {
     survivalNotice = { text: 'در حال قطع درخت با تبر...', tone: 'warm' };
   } else if (hud.activeAction === 'climb') {
@@ -1050,13 +1104,13 @@ export default function App() {
                 className="flex items-center justify-between gap-1.5 flex-wrap"
                 data-testid="hud-top-left"
               >
-                {/* Player Level & Energy Card */}
-                <div className="hud-glass-warm rounded-2xl px-2.5 py-1.5 flex items-center gap-2.5 shrink-0">
+                {/* Player Level, Energy & Hunger Card */}
+                <div className="hud-glass-warm rounded-2xl px-2.5 py-1.5 flex items-center gap-2 sm:gap-2.5 shrink-0 max-w-full">
                   <div
-                    className="flex flex-col gap-0.5 min-w-[66px] sm:min-w-[82px]"
+                    className="flex flex-col gap-0.5 min-w-[58px] sm:min-w-[78px]"
                     data-testid="hud-player-level"
                   >
-                    <div className="flex items-center justify-between gap-1.5 text-[10px] font-extrabold text-[#4b3010] whitespace-nowrap">
+                    <div className="flex items-center justify-between gap-1 text-[10px] font-extrabold text-[#4b3010] whitespace-nowrap">
                       <span>سطح {toPersianDigits(hud.playerLevel)}</span>
                       <span className="tabular-nums text-[9px] text-[#8a5d1f]">
                         {hud.playerLevel >= CONFIG.PLAYER.MAX_LEVEL
@@ -1074,7 +1128,7 @@ export default function App() {
 
                   <div className="w-px h-6 bg-[#dec79c] shrink-0" aria-hidden="true" />
 
-                  <div className="flex items-center gap-1.5 min-w-[92px] sm:min-w-[114px]">
+                  <div className="flex items-center gap-1 min-w-[76px] sm:min-w-[104px]">
                     <EnergyBoltSvg />
                     <div className="flex-1 flex flex-col gap-0.5">
                       <div className="flex items-center justify-between gap-1 text-[10px] font-extrabold text-[#4b3010] whitespace-nowrap">
@@ -1095,6 +1149,35 @@ export default function App() {
                       </div>
                     </div>
                   </div>
+
+                  <div className="w-px h-6 bg-[#dec79c] shrink-0" aria-hidden="true" />
+
+                  <div
+                    className="flex items-center gap-1 min-w-[76px] sm:min-w-[104px]"
+                    data-testid="hud-hunger"
+                  >
+                    <HungerAppleSvg hungry={hud.isHungry || hud.isStarving} />
+                    <div className="flex-1 flex flex-col gap-0.5">
+                      <div className="flex items-center justify-between gap-1 text-[10px] font-extrabold text-[#4b3010] whitespace-nowrap">
+                        <span className={hud.isStarving ? 'text-[#b91c1c]' : ''}>
+                          {hud.isStarving ? 'گرسنه!' : 'سیری'}
+                        </span>
+                        <span className={`tabular-nums ${hud.isHungry ? 'text-[#b91c1c]' : ''}`}>
+                          {toPersianDigits(hud.hunger)}/{toPersianDigits(hud.maxHunger)}
+                        </span>
+                      </div>
+                      <div className="w-full h-2 rounded-full wood-well p-[1px] overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-transform duration-200 origin-right ${
+                            hud.isHungry || hud.isStarving
+                              ? 'bg-gradient-to-l from-[#dc2626] to-[#f97316]'
+                              : 'bg-gradient-to-l from-[#ff7a18] to-[#ffc247]'
+                          }`}
+                          style={{ transform: `scaleX(${Math.max(0.04, hungerRatio)})` }}
+                        />
+                      </div>
+                    </div>
+                  </div>
                 </div>
 
                 {/* Compact Animated Toolbar: Workshop, Wildlife, Settings, Mute, Menu */}
@@ -1110,6 +1193,14 @@ export default function App() {
                       <FlameMiniSvg className="w-3.5 h-3.5 shrink-0 anim-flame-dance" />
                     </span>
                     <span>کارگاه</span>
+                    {hud.skillPoints > 0 && (
+                      <span
+                        data-testid="skill-points-badge"
+                        className="px-1.5 py-0.5 rounded-md bg-[#fbbf24] text-[#4b2304] text-[9.5px] font-black tabular-nums leading-none"
+                      >
+                        +{toPersianDigits(hud.skillPoints)}
+                      </span>
+                    )}
                   </button>
 
                   <button
@@ -1649,14 +1740,34 @@ export default function App() {
                   </span>
                   <span>
                     {hud.bestFoodKind === 'cookedMeat'
-                      ? `گوشت کبابی (+${toPersianDigits(CONFIG.SURVIVAL.COOKED_MEAT_ENERGY_RESTORE)})`
+                      ? `گوشت کبابی (+${toPersianDigits(
+                          hud.hunger < hud.maxHunger
+                            ? CONFIG.SURVIVAL.COOKED_MEAT_HUNGER_RESTORE
+                            : CONFIG.SURVIVAL.COOKED_MEAT_ENERGY_RESTORE
+                        )} ${hud.hunger < hud.maxHunger ? 'سیری' : 'انرژی'})`
                       : hud.bestFoodKind === 'roastedBanana'
-                        ? `موز کبابی (+${toPersianDigits(CONFIG.SURVIVAL.ROASTED_BANANA_ENERGY_RESTORE)})`
+                        ? `موز کبابی (+${toPersianDigits(
+                            hud.hunger < hud.maxHunger
+                              ? CONFIG.SURVIVAL.ROASTED_BANANA_HUNGER_RESTORE
+                              : CONFIG.SURVIVAL.ROASTED_BANANA_ENERGY_RESTORE
+                          )} ${hud.hunger < hud.maxHunger ? 'سیری' : 'انرژی'})`
                         : hud.bestFoodKind === 'cookedFish'
-                          ? `ماهی کبابی (+${toPersianDigits(CONFIG.SURVIVAL.COOKED_FISH_ENERGY_RESTORE)})`
+                          ? `ماهی کبابی (+${toPersianDigits(
+                              hud.hunger < hud.maxHunger
+                                ? CONFIG.SURVIVAL.COOKED_FISH_HUNGER_RESTORE
+                                : CONFIG.SURVIVAL.COOKED_FISH_ENERGY_RESTORE
+                            )} ${hud.hunger < hud.maxHunger ? 'سیری' : 'انرژی'})`
                           : hud.bestFoodKind === 'banana'
-                            ? `خوردن موز (+${toPersianDigits(CONFIG.SURVIVAL.BANANA_ENERGY_RESTORE)})`
-                            : `خوردن توت (+${toPersianDigits(CONFIG.SURVIVAL.BERRY_ENERGY_RESTORE)})`}
+                            ? `خوردن موز (+${toPersianDigits(
+                                hud.hunger < hud.maxHunger
+                                  ? CONFIG.SURVIVAL.BANANA_HUNGER_RESTORE
+                                  : CONFIG.SURVIVAL.BANANA_ENERGY_RESTORE
+                              )} ${hud.hunger < hud.maxHunger ? 'سیری' : 'انرژی'})`
+                            : `خوردن توت (+${toPersianDigits(
+                                hud.hunger < hud.maxHunger
+                                  ? CONFIG.SURVIVAL.BERRY_HUNGER_RESTORE
+                                  : CONFIG.SURVIVAL.BERRY_ENERGY_RESTORE
+                              )} ${hud.hunger < hud.maxHunger ? 'سیری' : 'انرژی'})`}
                   </span>
                 </button>
               )}
@@ -1817,7 +1928,7 @@ export default function App() {
           </div>
         )}
 
-        {/* Camp Workshop & Resource Exchange Modal */}
+        {/* Camp Workshop, Resource Exchange & Skills Modal */}
         {screen === 'playing' && activeModal === 'workshop' && (
           <div
             className="absolute inset-0 z-40 flex items-center justify-center p-3 bg-[#082238]/60"
@@ -1833,11 +1944,11 @@ export default function App() {
             >
               <div className="flex items-center justify-between gap-2">
                 <div>
-                  <h2 className="font-display text-xl leading-tight">کارگاه و مبادله منابع</h2>
+                  <h2 className="font-display text-xl leading-tight">کارگاه و مهارت‌ها</h2>
                   <p className="text-[11px] font-bold text-[#755326] tabular-nums">
                     سکه: {toPersianDigits(hud.coins)} · چوب: {toPersianDigits(hud.wood)} · موز:{' '}
                     {toPersianDigits(hud.banana)} · توت: {toPersianDigits(hud.berries)} · صدف:{' '}
-                    {toPersianDigits(hud.shells)} · پادزهر: {toPersianDigits(hud.antidotes)}
+                    {toPersianDigits(hud.shells)} · امتیاز مهارت: {toPersianDigits(hud.skillPoints)}
                   </p>
                 </div>
                 <button
@@ -1853,34 +1964,123 @@ export default function App() {
                 </button>
               </div>
 
-              <div className="flex flex-col gap-2 overflow-y-auto pr-0.5">
-                {CONFIG.WORKSHOP_RECIPES.map((recipe) => (
-                  <div
-                    key={recipe.id}
-                    className="rounded-2xl bg-white/85 border border-[#e6cda1] p-2.5 flex items-center justify-between gap-2"
-                  >
-                    <div className="flex flex-col gap-0.5 flex-1">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-xs font-extrabold text-[#3d2508]">{recipe.nameFa}</span>
-                        <span className="px-2 py-0.5 rounded-md bg-[#fef3c7] text-[#92400e] text-[9.5px] font-extrabold">
-                          {recipe.costFa}
-                        </span>
-                      </div>
-                      <p className="text-[10.5px] font-semibold text-[#6e4e24] leading-snug">
-                        {recipe.effectFa}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      data-testid={`craft-${recipe.id}`}
-                      onClick={() => handleCraftWorkshop(recipe.id)}
-                      className="btn-game btn-primary-amber shrink-0 min-h-[40px] px-4 py-1.5 rounded-2xl text-white text-[11px] font-extrabold cursor-pointer whitespace-nowrap"
-                    >
-                      ساخت
-                    </button>
-                  </div>
-                ))}
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  data-testid="workshop-tab-craft"
+                  onClick={() => {
+                    soundEngine.playClick();
+                    setWorkshopTab('craft');
+                  }}
+                  className={`btn-game min-h-[38px] px-3 py-1.5 rounded-2xl text-xs font-extrabold cursor-pointer ${
+                    workshopTab === 'craft'
+                      ? 'btn-primary-amber text-white'
+                      : 'btn-parchment text-[#5e4018]'
+                  }`}
+                >
+                  کاردستی و مبادله
+                </button>
+                <button
+                  type="button"
+                  data-testid="workshop-tab-skills"
+                  onClick={() => {
+                    soundEngine.playClick();
+                    setWorkshopTab('skills');
+                  }}
+                  className={`btn-game min-h-[38px] px-3 py-1.5 rounded-2xl text-xs font-extrabold cursor-pointer flex items-center justify-center gap-1.5 ${
+                    workshopTab === 'skills'
+                      ? 'btn-primary-amber text-white'
+                      : 'btn-parchment text-[#5e4018]'
+                  }`}
+                >
+                  <span>درخت مهارت</span>
+                  {hud.skillPoints > 0 && (
+                    <span className="px-1.5 py-0.5 rounded-md bg-[#fbbf24] text-[#4b2304] text-[10px] font-black tabular-nums leading-none">
+                      {toPersianDigits(hud.skillPoints)}
+                    </span>
+                  )}
+                </button>
               </div>
+
+              {workshopTab === 'craft' ? (
+                <div className="flex flex-col gap-2 overflow-y-auto pr-0.5">
+                  {CONFIG.WORKSHOP_RECIPES.map((recipe) => (
+                    <div
+                      key={recipe.id}
+                      className="rounded-2xl bg-white/85 border border-[#e6cda1] p-2.5 flex items-center justify-between gap-2"
+                    >
+                      <div className="flex flex-col gap-0.5 flex-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-xs font-extrabold text-[#3d2508]">{recipe.nameFa}</span>
+                          <span className="px-2 py-0.5 rounded-md bg-[#fef3c7] text-[#92400e] text-[9.5px] font-extrabold">
+                            {recipe.costFa}
+                          </span>
+                        </div>
+                        <p className="text-[10.5px] font-semibold text-[#6e4e24] leading-snug">
+                          {recipe.effectFa}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        data-testid={`craft-${recipe.id}`}
+                        onClick={() => handleCraftWorkshop(recipe.id)}
+                        className="btn-game btn-primary-amber shrink-0 min-h-[40px] px-4 py-1.5 rounded-2xl text-white text-[11px] font-extrabold cursor-pointer whitespace-nowrap"
+                      >
+                        ساخت
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="flex flex-col gap-2 overflow-y-auto pr-0.5" data-testid="skills-list">
+                  {CONFIG.SKILL_TREE.map((skill) => {
+                    const lvl = hud.skills[skill.id];
+                    const isMax = lvl >= skill.maxLevel;
+                    const usesSkillPoint = hud.skillPoints > 0;
+                    const canAfford = !isMax && (usesSkillPoint || hud.wood >= skill.woodCost);
+                    return (
+                      <div
+                        key={skill.id}
+                        className="rounded-2xl bg-white/85 border border-[#e6cda1] p-2.5 flex items-center justify-between gap-2"
+                      >
+                        <div className="flex flex-col gap-1 flex-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-xs font-extrabold text-[#3d2508]">{skill.name}</span>
+                            <span className="px-2 py-0.5 rounded-md bg-[#ecfdf5] text-[#065f46] text-[9.5px] font-extrabold tabular-nums">
+                              سطح {toPersianDigits(lvl)}/{toPersianDigits(skill.maxLevel)}
+                            </span>
+                            {!isMax && (
+                              <span className="px-2 py-0.5 rounded-md bg-[#fef3c7] text-[#92400e] text-[9.5px] font-extrabold tabular-nums">
+                                {usesSkillPoint
+                                  ? '۱ امتیاز مهارت'
+                                  : `${toPersianDigits(skill.woodCost)} چوب`}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[10.5px] font-semibold text-[#6e4e24] leading-snug">
+                            {skill.desc}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          data-testid={`upgrade-skill-${skill.id}`}
+                          disabled={!canAfford}
+                          onClick={() => handleUpgradeSkill(skill.id)}
+                          className={`btn-game shrink-0 min-h-[40px] px-3.5 py-1.5 rounded-2xl text-[11px] font-extrabold whitespace-nowrap ${
+                            isMax
+                              ? 'btn-parchment text-[#6e4e24] opacity-75 cursor-default'
+                              : canAfford
+                                ? 'btn-emerald text-white cursor-pointer'
+                                : 'btn-parchment text-[#8a6534] opacity-75 cursor-not-allowed'
+                          }`}
+                        >
+                          {isMax ? 'تکمیل' : 'ارتقا'}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -2008,7 +2208,7 @@ export default function App() {
                 <p className="mt-1 text-xs font-semibold text-[#6e4e24] leading-relaxed text-balance">
                   {outcome === 'victory'
                     ? 'با کشتی چوبی نجات خود پیروزمندانه به خانه بازگشتی!'
-                    : 'در نبرد با بلایای جزیره، تله‌های پنهان و شکارچیان انرژی‌ات پایان یافت. دوباره تلاش کن!'}
+                    : 'گرسنگی شدید، بلایای جزیره یا شکارچیان انرژی‌ات را به پایان رساندند. دوباره تلاش کن!'}
                 </p>
               </div>
 
@@ -2195,6 +2395,18 @@ export default function App() {
                   <span>{muted ? 'قطع' : 'فعال'}</span>
                 </button>
               </div>
+
+              {screen === 'playing' && outcome === 'playing' && (
+                <button
+                  type="button"
+                  data-testid="settings-return-menu-btn"
+                  onClick={handleReturnToMenu}
+                  className="btn-game btn-wood w-full min-h-[42px] px-4 py-2 rounded-2xl text-[#fff8eb] text-xs font-extrabold cursor-pointer flex items-center justify-center gap-2"
+                >
+                  <HomeMiniSvg />
+                  <span>ذخیره و بازگشت به منوی اصلی</span>
+                </button>
+              )}
             </div>
           </div>
         )}
@@ -2211,7 +2423,7 @@ const HudResourceItem = forwardRef<
     icon: React.ReactNode;
     accentClass?: string;
   }
->(function HudResourceItem({ label, value, icon, accentClass = 'text-[#3d2508]' }, ref) {
+>(function HudResourceItem({ label, value, icon, accentClass = 'text-[#2c1905]' }, ref) {
   return (
     <div
       ref={ref}
@@ -2219,7 +2431,7 @@ const HudResourceItem = forwardRef<
       aria-label={`${label}: ${toPersianDigits(value)}`}
     >
       <span className="w-4 h-4 flex items-center justify-center shrink-0">{icon}</span>
-      <span className={`text-[11.5px] font-extrabold tabular-nums min-w-[10px] text-center ${accentClass}`}>
+      <span className={`text-[13px] font-black leading-none tabular-nums min-w-[11px] text-center ${accentClass}`}>
         {toPersianDigits(value)}
       </span>
     </div>
@@ -2452,6 +2664,20 @@ function EnergyBoltSvg() {
     <svg viewBox="0 0 24 24" className="w-5 h-5 shrink-0" aria-hidden="true">
       <circle cx="12" cy="12" r="10" fill="#ffe156" />
       <path d="M13 5L7.5 13H12L11 19L16.5 11H12L13 5Z" fill="#f07810" />
+    </svg>
+  );
+}
+
+function HungerAppleSvg({ hungry = false }: { hungry?: boolean }) {
+  return (
+    <svg viewBox="0 0 24 24" className="w-5 h-5 shrink-0" aria-hidden="true">
+      <circle cx="12" cy="12" r="10" fill={hungry ? '#fecaca' : '#ffe3be'} />
+      <path d="M12 5.5 C14.5 4, 16 5.5, 14 7.5" stroke="#3aa845" strokeWidth="1.8" strokeLinecap="round" fill="none" />
+      <path
+        d="M12 7.5 C9 7, 6.8 9.2, 7.2 12.8 C7.6 16.4, 9.8 18.6, 12 17.8 C14.2 18.6, 16.4 16.4, 16.8 12.8 C17.2 9.2, 15 7, 12 7.5 Z"
+        fill={hungry ? '#dc2626' : '#f25f29'}
+      />
+      <circle cx="9.8" cy="11.2" r="1.15" fill="#ffd8c2" />
     </svg>
   );
 }

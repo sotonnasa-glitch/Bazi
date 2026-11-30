@@ -1196,4 +1196,120 @@ test('new tree species yield wood and cyclone, blood_moon, and solar_flare disas
   assert.ok(state.postEventBreatherTimer >= 25);
 });
 
+test('hunger drains over time and faster with movement/swimming, and eating works even at full energy', () => {
+  const world = generateIslandWorld('survival-hunger-drain-eat');
+  const state = createSurvivalState(world);
+  assert.equal(state.hunger, CONFIG.PLAYER.MAX_HUNGER);
+  assert.equal(state.maxHunger, CONFIG.PLAYER.MAX_HUNGER);
+
+  // Idle drain for 10s (keeps early survival generous)
+  stepSurvivalSystem(state, 10, 10, false, 10);
+  const afterIdle = state.hunger;
+  assert.ok(afterIdle < CONFIG.PLAYER.MAX_HUNGER && afterIdle > 90);
+
+  // Walking drains faster than idle
+  const beforeWalk = state.hunger;
+  stepSurvivalSystem(state, 10, 10, true, 10);
+  const walkDrain = beforeWalk - state.hunger;
+  assert.ok(walkDrain > CONFIG.PLAYER.MAX_HUNGER - afterIdle);
+
+  // Swimming drains even faster
+  const beforeSwim = state.hunger;
+  stepSurvivalSystem(state, 10, 10, true, 10, undefined, false, true);
+  const swimDrain = beforeSwim - state.hunger;
+  assert.ok(swimDrain > walkDrain);
+
+  // Eating food should work when energy is full as long as hunger < maxHunger
+  state.energy = state.maxEnergy;
+  state.hunger = 20;
+  state.carried.berries = 1;
+  state.carriedStack.push('berries');
+  state.cookedFish = 1;
+  state.cookedMeat = 1;
+
+  const hudBefore = getSurvivalHudView(state, 'center');
+  assert.equal(hudBefore.isHungry, true);
+  assert.equal(hudBefore.isStarving, false);
+  assert.equal(hudBefore.canEatFood, true);
+  assert.equal(hudBefore.bestFoodKind, 'cookedMeat');
+
+  const eatMeat = eatBestFoodFromInventory(state);
+  assert.equal(eatMeat.ate, true);
+  assert.equal(eatMeat.kind, 'cookedMeat');
+  assert.equal(eatMeat.hungerRestored, CONFIG.SURVIVAL.COOKED_MEAT_HUNGER_RESTORE);
+  assert.equal(state.hunger, 20 + CONFIG.SURVIVAL.COOKED_MEAT_HUNGER_RESTORE);
+
+  const eatFish = eatBestFoodFromInventory(state);
+  assert.equal(eatFish.ate, true);
+  assert.equal(eatFish.kind, 'cookedFish');
+  assert.equal(state.hunger, state.maxHunger);
+
+  // Cannot over-eat when both energy and hunger are full
+  const eatFull = eatBestFoodFromInventory(state);
+  assert.equal(eatFull.ate, false);
+});
+
+test('starvation drains energy to defeat and SavedRunSnapshot persists hunger safely', () => {
+  const world = generateIslandWorld('survival-hunger-starve-save');
+  const state = createSurvivalState(world);
+
+  state.hunger = 0.1;
+  state.energy = 6;
+  const starveRes = stepSurvivalSystem(state, 10, 10, false, 3.5);
+  assert.equal(state.hunger, 0);
+  assert.ok(starveRes.damageTaken > 0, 'starvation must inflict continuous energy damage');
+  assert.equal(state.energy, 0);
+  assert.equal(state.gameOutcome, 'defeat');
+
+  // Snapshot export & restore preserves hunger and stays backward-compatible when hunger is absent
+  const saveState = createSurvivalState(world);
+  saveState.hunger = 42.5;
+  const snap = exportSavedRunSnapshot(
+    saveState,
+    { x: CONFIG.WORLD.SPAWN_X, y: 2, z: CONFIG.WORLD.SPAWN_Z, yaw: 0 },
+    'normal',
+    'survival-hunger-starve-save'
+  );
+  assert.equal(snap.state.hunger, 42.5);
+
+  const restored = restoreSavedRunSnapshot(snap, world);
+  assert.ok(restored);
+  assert.equal(restored.state.hunger, 42.5);
+
+  const legacySnap = {
+    ...snap,
+    state: { ...snap.state },
+  };
+  delete legacySnap.state.hunger;
+  const restoredLegacy = restoreSavedRunSnapshot(legacySnap, world);
+  assert.ok(restoredLegacy);
+  assert.equal(restoredLegacy.state.hunger, CONFIG.PLAYER.MAX_HUNGER);
+
+  // Low saved energy (e.g. 4 or 0) must not fall back to maxEnergy
+  const lowEnergySnap = {
+    ...snap,
+    state: { ...snap.state, energy: 4 },
+  };
+  const restoredLow = restoreSavedRunSnapshot(lowEnergySnap, world);
+  assert.ok(restoredLow);
+  assert.equal(restoredLow.state.energy, 4);
+});
+
+test('bow shots floor energy at 1 instead of causing instant self-defeat', () => {
+  const world = generateIslandWorld('survival-bow-energy-floor');
+  const state = createSurvivalState(world);
+  state.unlockedWeapons.bow = true;
+  state.equippedWeapon = 'bow';
+  state.energy = 1;
+
+  const rabbit = state.wildlife.actors.find((a) => a.speciesId === 'rabbit')!;
+  rabbit.x = 18;
+  rabbit.z = 18;
+  state.rangedShotTarget = { x: rabbit.x, z: rabbit.z, actorId: rabbit.id };
+
+  const res = stepSurvivalSystem(state, rabbit.x - 4, rabbit.z, false, 0.05, world);
+  assert.ok(res.arrowShot);
+  assert.equal(state.energy, 1);
+  assert.equal(state.gameOutcome, 'playing');
+});
 

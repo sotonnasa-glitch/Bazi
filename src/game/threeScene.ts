@@ -202,6 +202,7 @@ export interface ThreeIslandController {
   getSavedRunSummary: () => SavedRunSummary | null;
   skipCutscene: () => void;
   returnToMenu: () => void;
+  setPaused: (paused: boolean) => void;
   setJoystickInput: (dx: number, dy: number) => void;
   interact: () => void;
   eatFood: () => boolean;
@@ -5742,37 +5743,6 @@ export function createThreeIslandGame(
     const boatPad = worldData.buildPads.find((p) => p.id === 'boat');
     const southFishing = worldData.fishingSpots[0];
 
-    let threatActor: {
-      x: number;
-      z: number;
-      distanceM: number;
-      labelFa: string;
-      isStalker: boolean;
-    } | null = null;
-    for (const actor of survivalState.wildlife.actors) {
-      if (!actor.visible || actor.respawnTimer > 0) continue;
-      const spec = getAnimalSpecies(actor.speciesId);
-      if (!spec) continue;
-      const isStalker = spec.id === 'masked_stalker';
-      if (!isHostilePredatorActor(actor)) continue;
-      if (isStalker && actor.stealthHidden && actor.attackState === 'idle') continue;
-      const dist = Math.hypot(actor.x - playerState.x, actor.z - playerState.z);
-      if (dist > 36) continue;
-      if (
-        !threatActor ||
-        (isStalker && !threatActor.isStalker) ||
-        (isStalker === threatActor.isStalker && dist < threatActor.distanceM)
-      ) {
-        threatActor = {
-          x: actor.x,
-          z: actor.z,
-          distanceM: dist,
-          labelFa: spec.nameFa,
-          isStalker,
-        };
-      }
-    }
-
     const snap = computeCompassSnapshot({
       playerX: playerState.x,
       playerZ: playerState.z,
@@ -5791,10 +5761,9 @@ export function createThreeIslandGame(
       bonesFound: survivalState.inspectedBones.length,
       bonesTotal: survivalState.ancientBoneSites.length,
       templeRelicClaimed: survivalState.templeRelicClaimed,
-      threatActor,
     });
 
-    const sig = `${snap.headingDeg}|${snap.pinMode}|${snap.activeTarget.id}:${snap.activeTarget.bearingDeg}:${snap.activeTarget.distanceM}|${snap.threat ? `${snap.threat.bearingDeg}:${snap.threat.distanceM}:${snap.threat.isStalker}` : 'none'}`;
+    const sig = `${snap.headingDeg}|${snap.pinMode}|${snap.activeTarget.id}:${snap.activeTarget.bearingDeg}:${snap.activeTarget.distanceM}`;
     if (!force && sig === lastCompassSignature) return;
     lastCompassSignature = sig;
     callbacks.onCompassUpdate(snap);
@@ -6019,8 +5988,18 @@ export function createThreeIslandGame(
   } | null = null;
   let lastNotifiedOutcome: GameOutcome = 'playing';
   let prevWindupIds = new Set<string>();
+  let isPaused = false;
+
+  const clearAllInputs = () => {
+    activeKeys.clear();
+    joystickInput.dx = 0;
+    joystickInput.dy = 0;
+    clickWalkTarget = null;
+    clickRingMesh.visible = false;
+  };
 
   const onKeyDown = (e: KeyboardEvent) => {
+    if (isPaused) return;
     activeKeys.add(e.code);
     soundEngine.unlockAndStartAmbience();
     if (screenState === 'playing' && survivalState.gameOutcome === 'playing') {
@@ -6041,8 +6020,12 @@ export function createThreeIslandGame(
   const onKeyUp = (e: KeyboardEvent) => {
     activeKeys.delete(e.code);
   };
+  const onWindowBlur = () => {
+    clearAllInputs();
+  };
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', onKeyUp);
+  window.addEventListener('blur', onWindowBlur);
 
   const raycaster = new THREE.Raycaster();
   const ndcVec = new THREE.Vector2();
@@ -6050,12 +6033,26 @@ export function createThreeIslandGame(
   const planeHitVec = new THREE.Vector3();
   let pointerDownX = 0;
   let pointerDownY = 0;
+  let pointerDownValid = false;
   const onCanvasPointerDown = (e: PointerEvent) => {
+    if (isPaused || e.button !== 0) {
+      pointerDownValid = false;
+      return;
+    }
+    pointerDownValid = true;
     pointerDownX = e.clientX;
     pointerDownY = e.clientY;
     soundEngine.unlockAndStartAmbience();
   };
+  const onPointerCancel = () => {
+    pointerDownValid = false;
+  };
   const onCanvasPointerUp = (e: PointerEvent) => {
+    if (!pointerDownValid || isPaused || e.button !== 0) {
+      pointerDownValid = false;
+      return;
+    }
+    pointerDownValid = false;
     if (screenState !== 'playing' || survivalState.gameOutcome !== 'playing') return;
     if (Math.hypot(e.clientX - pointerDownX, e.clientY - pointerDownY) >= 9) return;
 
@@ -6272,6 +6269,7 @@ export function createThreeIslandGame(
   };
   renderer.domElement.addEventListener('pointerdown', onCanvasPointerDown);
   renderer.domElement.addEventListener('pointerup', onCanvasPointerUp);
+  renderer.domElement.addEventListener('pointercancel', onPointerCancel);
 
   const onResize = () => {
     const w = Math.max(1, container.clientWidth);
@@ -7379,7 +7377,7 @@ export function createThreeIslandGame(
       }
     }
 
-    if (screenState === 'playing' && survivalState.gameOutcome === 'playing') {
+    if (screenState === 'playing' && survivalState.gameOutcome === 'playing' && !isPaused) {
       let moveX = joystickInput.dx;
       let moveZ = joystickInput.dy;
 
@@ -9262,8 +9260,8 @@ export function createThreeIslandGame(
       if (endingCutsceneTimer >= 8.6) {
         finishEndingCutscene();
       }
-    } else if (screenState === 'playing' && survivalState.gameOutcome !== 'playing') {
-      // Frozen outcome beat while Victory/Defeat modal is displayed
+    } else if (screenState === 'playing' && (survivalState.gameOutcome !== 'playing' || isPaused)) {
+      // Frozen outcome or modal-paused beat while Victory/Defeat or Workshop/Settings modal is displayed
       targetLookAt.set(playerState.x, playerState.y + CONFIG.CAMERA.LOOK_HEIGHT, playerState.z);
       const followAlpha = 1 - Math.exp(-CONFIG.CAMERA.FOLLOW_DAMP * dt);
       camLookAt.lerp(targetLookAt, followAlpha);
@@ -9352,6 +9350,13 @@ export function createThreeIslandGame(
     rafId = requestAnimationFrame(loop);
   }
 
+  const snapCameraToPlayer = () => {
+    camLookAt.set(playerState.x, playerState.y + CONFIG.CAMERA.LOOK_HEIGHT, playerState.z);
+    desiredCamPos.set(camLookAt.x, camLookAt.y + camHeightOffset, camLookAt.z + camDepthOffset);
+    camera.position.copy(desiredCamPos);
+    camera.lookAt(camLookAt);
+  };
+
   const finishCutscene = () => {
     if (screenState !== 'cutscene') return;
     cutscenePlaneGroup.visible = false;
@@ -9364,6 +9369,9 @@ export function createThreeIslandGame(
     survivor.leftLeg.rotation.x = 0;
     survivor.rightLeg.rotation.x = 0;
     screenState = 'playing';
+    snapCameraToPlayer();
+    lastTimeMs = performance.now();
+    updateFrame(lastTimeMs);
     emitHud(currentBiome);
     callbacks.onScreenChange('playing', { mode: currentMode, seed: currentSeed });
     callbacks.onNotice?.('هواپیما سقوط کرد! برای روشن کردن آتش کمپ ۲ چوب جمع کن و به آتش برگرد');
@@ -9518,8 +9526,24 @@ export function createThreeIslandGame(
         resetPlayerToSpawn();
       }
       lastNotifiedOutcome = 'playing';
-      clickWalkTarget = null;
-      clickRingMesh.visible = false;
+      isPaused = false;
+      clearAllInputs();
+      prevWindupIds.clear();
+      cutsceneTimer = 0;
+      cutsceneCrashFxDone = false;
+      endingCutsceneTimer = 0;
+      endingCutsceneSplashDone = false;
+      endingRowSplashCooldown = 0;
+      poisonChipTimer = 0;
+      wreckSmokeTimer = 0;
+      nextLightningTimer = 4.5;
+      eventProjSpawnTimer = 0;
+      castRodSoundQueued = false;
+      volcanoAshCooldown = 0;
+      quakeStumbleCooldown = 0;
+      quakeDustCooldown = 0;
+      compassPinMode = 'auto';
+      lastCompassSignature = '';
       knockbackVel.x = 0;
       knockbackVel.z = 0;
       hitShakeTimer = 0;
@@ -9534,11 +9558,12 @@ export function createThreeIslandGame(
         survivor.root.visible = true;
         if (wreckGroup) wreckGroup.visible = true;
         screenState = 'playing';
+        snapCameraToPlayer();
+        lastTimeMs = performance.now();
+        updateFrame(lastTimeMs);
         emitHud(currentBiome);
         callbacks.onScreenChange('playing', { mode: currentMode, seed: currentSeed });
       } else {
-        cutsceneTimer = 0;
-        cutsceneCrashFxDone = false;
         if (wreckGroup) wreckGroup.visible = false;
         screenState = 'cutscene';
         soundEngine.playPlaneCutscene();
@@ -9599,14 +9624,29 @@ export function createThreeIslandGame(
           }
         }
       }
+      for (const [secId, sVis] of secretSpotVisuals.entries()) {
+        sVis.openAnim = survivalState.discoveredSecrets.includes(secId) ? 1 : 0;
+        sVis.lid.rotation.x = -sVis.openAnim * Math.PI * 0.48;
+      }
       for (const treeBind of treeNodeVisuals.values()) {
         treeBind.dirty = true;
       }
       templeDoorAnim = survivalState.templeUnlocked ? 1 : 0;
       camLookAt.set(playerState.x, playerState.y + CONFIG.CAMERA.LOOK_HEIGHT, playerState.z);
       lastNotifiedOutcome = 'playing';
-      clickWalkTarget = null;
-      clickRingMesh.visible = false;
+      isPaused = false;
+      clearAllInputs();
+      prevWindupIds.clear();
+      poisonChipTimer = 0;
+      wreckSmokeTimer = 0;
+      nextLightningTimer = 4.5;
+      eventProjSpawnTimer = 0;
+      castRodSoundQueued = false;
+      volcanoAshCooldown = 0;
+      quakeStumbleCooldown = 0;
+      quakeDustCooldown = 0;
+      compassPinMode = 'auto';
+      lastCompassSignature = '';
       knockbackVel.x = 0;
       knockbackVel.z = 0;
       hitShakeTimer = 0;
@@ -9615,6 +9655,9 @@ export function createThreeIslandGame(
       syncSurvivorBackStack();
       callbacks.onOutcomeChange?.('playing');
       screenState = 'playing';
+      snapCameraToPlayer();
+      lastTimeMs = performance.now();
+      updateFrame(lastTimeMs);
       emitHud(currentBiome);
       callbacks.onScreenChange('playing', { mode: currentMode, seed: currentSeed });
       callbacks.onNotice?.('بازی ذخیره‌شده با موفقیت بارگذاری شد!');
@@ -9636,17 +9679,27 @@ export function createThreeIslandGame(
       if (wreckGroup) wreckGroup.visible = true;
       screenState = 'title';
       lastNotifiedOutcome = 'playing';
-      clickWalkTarget = null;
-      clickRingMesh.visible = false;
-      joystickInput.dx = 0;
-      joystickInput.dy = 0;
+      isPaused = false;
+      clearAllInputs();
+      prevWindupIds.clear();
       callbacks.onOutcomeChange?.('playing');
       callbacks.onScreenChange('title', { mode: currentMode, seed: currentSeed });
       if (saved) {
         callbacks.onNotice?.('پیشرفت بازی ذخیره شد! هرزمان می‌توانی ادامه بدهی');
       }
     },
+    setPaused: (paused: boolean) => {
+      isPaused = paused;
+      if (paused) {
+        clearAllInputs();
+      }
+    },
     setJoystickInput: (dx: number, dy: number) => {
+      if (isPaused) {
+        joystickInput.dx = 0;
+        joystickInput.dy = 0;
+        return;
+      }
       joystickInput.dx = dx;
       joystickInput.dy = dy;
     },
@@ -9685,6 +9738,16 @@ export function createThreeIslandGame(
         lastStackSignature = '';
         syncSurvivorBackStack();
         emitHud(currentBiome);
+        const parts: string[] = [];
+        if (res.hungerRestored > 0) {
+          parts.push(`+${toPersianDigits(Math.round(res.hungerRestored))} سیری`);
+        }
+        if (res.restored > 0) {
+          parts.push(`+${toPersianDigits(Math.round(res.restored))} انرژی`);
+        }
+        if (parts.length > 0) {
+          callbacks.onNotice?.(`غذا میل شد (${parts.join(' · ')})`);
+        }
       }
       return res.ate;
     },
@@ -9787,6 +9850,12 @@ export function createThreeIslandGame(
         lastStackSignature = '';
         syncSurvivorBackStack();
         emitHud(currentBiome);
+        const spec = CONFIG.SKILL_TREE.find((s) => s.id === skillId);
+        if (spec) {
+          callbacks.onNotice?.(
+            `مهارت «${spec.name}» به سطح ${toPersianDigits(survivalState.skills[skillId])} ارتقا یافت!`
+          );
+        }
       }
       return ok;
     },
@@ -9846,6 +9915,7 @@ export function createThreeIslandGame(
       cancelAnimationFrame(rafId);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onWindowBlur);
       window.removeEventListener('resize', onResize);
       window.removeEventListener('pagehide', onPageExitSave);
       window.removeEventListener('beforeunload', onPageExitSave);
@@ -9853,6 +9923,7 @@ export function createThreeIslandGame(
       resizeObserver.disconnect();
       renderer.domElement.removeEventListener('pointerdown', onCanvasPointerDown);
       renderer.domElement.removeEventListener('pointerup', onCanvasPointerUp);
+      renderer.domElement.removeEventListener('pointercancel', onPointerCancel);
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       disposeIslandMeshes();
       for (const item of disposables) {

@@ -28,6 +28,7 @@ export const COMPASS_PIN_CYCLE: CompassPinMode[] = [
 export interface CompassTargetOption {
   id: CompassLandmarkId;
   labelFa: string;
+  labelEn: string;
   bearingDeg: number;
   distanceM: number;
   colorHex: string;
@@ -43,6 +44,7 @@ export interface CompassThreatIndicator {
 export interface CompassSnapshot {
   headingDeg: number;
   cardinalFa: string;
+  cardinalEn: string;
   pinMode: CompassPinMode;
   activeTarget: CompassTargetOption;
   targets: CompassTargetOption[];
@@ -87,6 +89,8 @@ const CARDINAL_LABELS_FA = [
   'شمال‌غرب',
 ] as const;
 
+const CARDINAL_LABELS_EN = ['North', 'NE', 'East', 'SE', 'South', 'SW', 'West', 'NW'] as const;
+
 export function normalizeDeg(deg: number): number {
   const m = deg % 360;
   return m < 0 ? m + 360 : m;
@@ -114,6 +118,11 @@ export function getCardinalDirectionFa(headingDeg: number): string {
   return CARDINAL_LABELS_FA[idx];
 }
 
+export function getCardinalDirectionEn(headingDeg: number): string {
+  const idx = Math.round(normalizeDeg(headingDeg) / 45) % 8;
+  return CARDINAL_LABELS_EN[idx];
+}
+
 export function cycleCompassPinMode(current: CompassPinMode): CompassPinMode {
   const idx = COMPASS_PIN_CYCLE.indexOf(current);
   if (idx === -1) return 'auto';
@@ -124,11 +133,20 @@ export function computeCompassSnapshot(input: CompassComputeInput): CompassSnaps
   const pinMode: CompassPinMode = input.pinMode ?? 'auto';
   const headingDeg = Math.round(computeHeadingDeg(input.playerYaw));
   const cardinalFa = getCardinalDirectionFa(headingDeg);
+  const cardinalEn = getCardinalDirectionEn(headingDeg);
 
-  const rawSites: Array<{ id: CompassLandmarkId; labelFa: string; x: number; z: number; colorHex: string }> = [
+  const rawSites: Array<{
+    id: CompassLandmarkId;
+    labelFa: string;
+    labelEn: string;
+    x: number;
+    z: number;
+    colorHex: string;
+  }> = [
     {
       id: 'camp',
       labelFa: 'کمپ آتش',
+      labelEn: 'Camp',
       x: CONFIG.ISLAND.CAMPFIRE.CX,
       z: CONFIG.ISLAND.CAMPFIRE.CZ,
       colorHex: '#ff922b',
@@ -136,6 +154,7 @@ export function computeCompassSnapshot(input: CompassComputeInput): CompassSnaps
     {
       id: 'boat',
       labelFa: 'کشتی نجات',
+      labelEn: 'Boat',
       x: input.boatX ?? 6.2,
       z: input.boatZ ?? 7.2,
       colorHex: '#38bdf8',
@@ -143,6 +162,7 @@ export function computeCompassSnapshot(input: CompassComputeInput): CompassSnaps
     {
       id: 'shipwreck',
       labelFa: 'معبد مدفون',
+      labelEn: 'Temple',
       x: CONFIG.ISLAND.SHIPWRECK.CX,
       z: CONFIG.ISLAND.SHIPWRECK.CZ,
       colorHex: '#facc15',
@@ -150,6 +170,7 @@ export function computeCompassSnapshot(input: CompassComputeInput): CompassSnaps
     {
       id: 'ruins',
       labelFa: 'خرابه‌های باستانی',
+      labelEn: 'Ruins',
       x: CONFIG.ISLAND.RUINS.CX,
       z: CONFIG.ISLAND.RUINS.CZ,
       colorHex: '#fbbf24',
@@ -157,6 +178,7 @@ export function computeCompassSnapshot(input: CompassComputeInput): CompassSnaps
     {
       id: 'volcano',
       labelFa: 'قله آتشفشان',
+      labelEn: 'Volcano',
       x: CONFIG.ISLAND.VOLCANO.CX,
       z: CONFIG.ISLAND.VOLCANO.CZ,
       colorHex: '#f97316',
@@ -164,6 +186,7 @@ export function computeCompassSnapshot(input: CompassComputeInput): CompassSnaps
     {
       id: 'mushroom',
       labelFa: 'جنگل قارچ‌ها',
+      labelEn: 'Forest',
       x: CONFIG.ISLAND.MUSHROOM.CX,
       z: CONFIG.ISLAND.MUSHROOM.CZ,
       colorHex: '#c084fc',
@@ -171,6 +194,7 @@ export function computeCompassSnapshot(input: CompassComputeInput): CompassSnaps
     {
       id: 'spring',
       labelFa: 'چشمه بلورین',
+      labelEn: 'Spring',
       x: CONFIG.ISLAND.SPRING.CX,
       z: CONFIG.ISLAND.SPRING.CZ,
       colorHex: '#2dd4bf',
@@ -178,6 +202,7 @@ export function computeCompassSnapshot(input: CompassComputeInput): CompassSnaps
     {
       id: 'fishing',
       labelFa: 'خلیج صید',
+      labelEn: 'Bay',
       x: input.fishingX ?? 2.5,
       z: input.fishingZ ?? 52,
       colorHex: '#60a5fa',
@@ -190,6 +215,7 @@ export function computeCompassSnapshot(input: CompassComputeInput): CompassSnaps
     return {
       id: site.id,
       labelFa: site.labelFa,
+      labelEn: site.labelEn,
       bearingDeg,
       distanceM,
       colorHex: site.colorHex,
@@ -229,24 +255,13 @@ export function computeCompassSnapshot(input: CompassComputeInput): CompassSnaps
 
   const activeTarget = byId.get(chosenId) ?? targets[0];
 
-  let threat: CompassThreatIndicator | null = null;
-  if (input.threatActor && input.threatActor.distanceM <= 36) {
-    threat = {
-      bearingDeg: Math.round(
-        computeBearingDeg(input.playerX, input.playerZ, input.threatActor.x, input.threatActor.z)
-      ),
-      distanceM: Math.round(input.threatActor.distanceM),
-      labelFa: input.threatActor.labelFa,
-      isStalker: input.threatActor.isStalker,
-    };
-  }
-
   return {
     headingDeg,
     cardinalFa,
+    cardinalEn,
     pinMode,
     activeTarget,
     targets,
-    threat,
+    threat: null,
   };
 }

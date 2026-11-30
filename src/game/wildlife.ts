@@ -909,11 +909,38 @@ export function markAnimalHunted(actor: AnimalActorState): void {
   actor.hp = 0;
 }
 
+function isActorPositionValidForHabitat(
+  spec: AnimalSpeciesSpec,
+  x: number,
+  z: number,
+  world: IslandWorldData
+): boolean {
+  const h = groundHeightAt(x, z, world);
+  if (spec.aquatic) {
+    return h <= -0.4;
+  }
+  if (spec.flying) {
+    const islandDist = Math.hypot(
+      x / CONFIG.WORLD.ISLAND_RX,
+      z / CONFIG.WORLD.ISLAND_RZ
+    );
+    return islandDist <= 1.06;
+  }
+  if (spec.homeBiome === 'beach') {
+    return h >= -0.15 && h <= 1.35;
+  }
+  if (!spec.amphibious) {
+    return h >= 0.1;
+  }
+  return true;
+}
+
 export function damageAnimalActor(
   actor: AnimalActorState,
   damage: number,
   fromX: number,
-  fromZ: number
+  fromZ: number,
+  world?: IslandWorldData
 ): { defeated: boolean; hp: number; maxHp: number; knockedX: number; knockedZ: number } {
   const maxHp = actor.maxHp ?? getSpeciesMaxHp(actor.speciesId);
   actor.maxHp = maxHp;
@@ -932,14 +959,31 @@ export function damageAnimalActor(
     return { defeated: true, hp: 0, maxHp, knockedX: nx, knockedZ: nz };
   }
 
-  // Interrupt active lunge windup & stagger predator backwards
+  // Interrupt active lunge windup & stagger predator backwards within valid terrain
   actor.attackState = 'idle';
   actor.attackTimer = 0;
   actor.attackCooldown = Math.max(actor.attackCooldown, 1.15);
   actor.stunTimer = Math.max(actor.stunTimer, 0.72);
   actor.enraged = true;
-  actor.x += nx * 1.05;
-  actor.z += nz * 1.05;
+  const spec = SPECIES_BY_ID.get(actor.speciesId);
+  if (world && spec) {
+    const candFullX = actor.x + nx * 1.05;
+    const candFullZ = actor.z + nz * 1.05;
+    if (isActorPositionValidForHabitat(spec, candFullX, candFullZ, world)) {
+      actor.x = candFullX;
+      actor.z = candFullZ;
+    } else {
+      const candHalfX = actor.x + nx * 0.45;
+      const candHalfZ = actor.z + nz * 0.45;
+      if (isActorPositionValidForHabitat(spec, candHalfX, candHalfZ, world)) {
+        actor.x = candHalfX;
+        actor.z = candHalfZ;
+      }
+    }
+  } else {
+    actor.x += nx * 1.05;
+    actor.z += nz * 1.05;
+  }
   actor.vx = nx * 2.2;
   actor.vz = nz * 2.2;
   return { defeated: false, hp: nextHp, maxHp, knockedX: nx, knockedZ: nz };
@@ -1423,23 +1467,7 @@ export function stepWildlifeSystem(
     const nextH = groundHeightAt(nextX, nextZ, world);
 
     // Enforce habitat bounds strictly!
-    let validMove = true;
-    if (spec.aquatic) {
-      // Marine fish & sea turtles NEVER enter the sandy beach!
-      if (nextH > -0.4) validMove = false;
-    } else if (spec.flying) {
-      // Flying birds & bats glide freely over trees and shores within island airspace
-      const islandDist = Math.hypot(
-        nextX / CONFIG.WORLD.ISLAND_RX,
-        nextZ / CONFIG.WORLD.ISLAND_RZ
-      );
-      if (islandDist > 1.06) validMove = false;
-    } else if (spec.homeBiome === 'beach') {
-      // Crabs & starfish stay on beach sand / surf edge
-      if (nextH < -0.15 || nextH > 1.35) validMove = false;
-    } else if (!spec.amphibious) {
-      if (nextH < 0.1) validMove = false;
-    }
+    const validMove = isActorPositionValidForHabitat(spec, nextX, nextZ, world);
 
     if (validMove) {
       actor.x = nextX;
@@ -1461,6 +1489,15 @@ export function stepWildlifeSystem(
         actor.y = spec.aquatic ? 0.02 : nextH;
         actor.flyPitch = 0;
       }
+    } else if (!isActorPositionValidForHabitat(spec, actor.x, actor.z, world)) {
+      const hdx = actor.homeX - actor.x;
+      const hdz = actor.homeZ - actor.z;
+      const hDist = Math.max(0.05, Math.hypot(hdx, hdz));
+      actor.vx = (hdx / hDist) * Math.max(1.2, spec.speed);
+      actor.vz = (hdz / hDist) * Math.max(1.2, spec.speed);
+      actor.x += actor.vx * dt;
+      actor.z += actor.vz * dt;
+      actor.decisionTimer = 0.25;
     } else {
       actor.vx = -actor.vx;
       actor.vz = -actor.vz;

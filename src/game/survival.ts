@@ -168,6 +168,8 @@ export interface SurvivalState {
   coins: number;
   energy: number;
   maxEnergy: number;
+  hunger: number;
+  maxHunger: number;
   backpackCapacity: number;
   hasSpear: boolean;
   hasFireSpear: boolean;
@@ -419,6 +421,10 @@ export interface SurvivalHudView {
   shells: number;
   energy: number;
   maxEnergy: number;
+  hunger: number;
+  maxHunger: number;
+  isHungry: boolean;
+  isStarving: boolean;
   backpackUsed: number;
   backpackCapacity: number;
   biome: BiomeId;
@@ -688,6 +694,8 @@ export function createSurvivalState(
     coins: 0,
     energy: CONFIG.PLAYER.MAX_ENERGY,
     maxEnergy: CONFIG.PLAYER.MAX_ENERGY,
+    hunger: CONFIG.PLAYER.MAX_HUNGER,
+    maxHunger: CONFIG.PLAYER.MAX_HUNGER,
     backpackCapacity: CONFIG.PLAYER.BACKPACK_CAPACITY,
     hasSpear: false,
     hasFireSpear: false,
@@ -1049,8 +1057,9 @@ export function craftWorkshopItem(
     }
     state.coins -= 10;
     state.energy = Math.min(state.maxEnergy, state.energy + 45);
+    state.hunger = Math.min(state.maxHunger, state.hunger + 30);
     state.lowEnergyBlocked = false;
-    return { crafted: true, notice: 'بسته انرژی کمپ باز شد (+۴۵ انرژی)' };
+    return { crafted: true, notice: 'بسته تدارکات کمپ باز شد (+۴۵ انرژی و +۳۰ سیری)' };
   }
 
   if (state.coins < 12) {
@@ -1179,6 +1188,7 @@ export function openBuriedTempleDoor(
   state.shellArmorCharges += 3;
   state.elixirTimer = Math.max(state.elixirTimer, 40);
   state.energy = state.maxEnergy;
+  state.hunger = state.maxHunger;
   awardXp(state, 55);
 
   return {
@@ -1826,6 +1836,7 @@ export function activateLandmarkPower(
   }
   if (landmarkId === 'mushroom') {
     state.energy = state.maxEnergy;
+    state.hunger = Math.min(state.maxHunger, state.hunger + 35);
     state.elixirTimer = Math.max(state.elixirTimer, 18);
     for (const node of state.nodes) {
       if (node.cooldownRemaining > 0) {
@@ -1833,7 +1844,7 @@ export function activateLandmarkPower(
       }
     }
     awardXp(state, 14);
-    return { triggered: true, label: 'معجون اسپور: انرژی کامل، چابکی ۱۸ ثانیه و رشد سریع گیاهان!' };
+    return { triggered: true, label: 'معجون اسپور: انرژی کامل، +۳۵ سیری و رشد سریع گیاهان!' };
   }
   if (landmarkId === 'shipwreck') {
     state.coins += 8;
@@ -1934,81 +1945,87 @@ export function eatBestFoodFromInventory(
   ate: boolean;
   kind: 'cookedMeat' | 'roastedBanana' | 'cookedFish' | 'banana' | 'berries' | null;
   restored: number;
+  hungerRestored: number;
 } {
-  if (state.energy >= state.maxEnergy) {
-    return { ate: false, kind: null, restored: 0 };
+  if (state.energy >= state.maxEnergy && state.hunger >= state.maxHunger) {
+    return { ate: false, kind: null, restored: 0, hungerRestored: 0 };
   }
-  if (state.cookedMeat > 0) {
-    const before = state.energy;
-    state.cookedMeat -= 1;
-    state.energy = Math.min(
-      state.maxEnergy,
-      state.energy + CONFIG.SURVIVAL.COOKED_MEAT_ENERGY_RESTORE
-    );
+  const applyFood = (
+    energyGain: number,
+    hungerGain: number
+  ): { restored: number; hungerRestored: number } => {
+    const beforeEnergy = state.energy;
+    const beforeHunger = state.hunger;
+    state.energy = Math.min(state.maxEnergy, state.energy + energyGain);
+    state.hunger = Math.min(state.maxHunger, state.hunger + hungerGain);
     state.lowEnergyBlocked = false;
-    return { ate: true, kind: 'cookedMeat', restored: state.energy - before };
+    return {
+      restored: state.energy - beforeEnergy,
+      hungerRestored: state.hunger - beforeHunger,
+    };
+  };
+  if (state.cookedMeat > 0) {
+    state.cookedMeat -= 1;
+    const gains = applyFood(
+      CONFIG.SURVIVAL.COOKED_MEAT_ENERGY_RESTORE,
+      CONFIG.SURVIVAL.COOKED_MEAT_HUNGER_RESTORE
+    );
+    return { ate: true, kind: 'cookedMeat', ...gains };
   }
   if (state.roastedBanana > 0) {
-    const before = state.energy;
     state.roastedBanana -= 1;
-    state.energy = Math.min(
-      state.maxEnergy,
-      state.energy + CONFIG.SURVIVAL.ROASTED_BANANA_ENERGY_RESTORE
+    const gains = applyFood(
+      CONFIG.SURVIVAL.ROASTED_BANANA_ENERGY_RESTORE,
+      CONFIG.SURVIVAL.ROASTED_BANANA_HUNGER_RESTORE
     );
-    state.lowEnergyBlocked = false;
-    return { ate: true, kind: 'roastedBanana', restored: state.energy - before };
+    return { ate: true, kind: 'roastedBanana', ...gains };
   }
   if (state.cookedFish > 0) {
-    const before = state.energy;
     state.cookedFish -= 1;
-    state.energy = Math.min(
-      state.maxEnergy,
-      state.energy + CONFIG.SURVIVAL.COOKED_FISH_ENERGY_RESTORE
+    const gains = applyFood(
+      CONFIG.SURVIVAL.COOKED_FISH_ENERGY_RESTORE,
+      CONFIG.SURVIVAL.COOKED_FISH_HUNGER_RESTORE
     );
-    state.lowEnergyBlocked = false;
-    return { ate: true, kind: 'cookedFish', restored: state.energy - before };
+    return { ate: true, kind: 'cookedFish', ...gains };
   }
   if (state.carried.banana > 0) {
-    const before = state.energy;
     state.carried.banana -= 1;
     removeFromStack(state.carriedStack, 'banana', 1);
-    state.energy = Math.min(
-      state.maxEnergy,
-      state.energy + CONFIG.SURVIVAL.BANANA_ENERGY_RESTORE
+    const gains = applyFood(
+      CONFIG.SURVIVAL.BANANA_ENERGY_RESTORE,
+      CONFIG.SURVIVAL.BANANA_HUNGER_RESTORE
     );
-    state.lowEnergyBlocked = false;
-    return { ate: true, kind: 'banana', restored: state.energy - before };
+    return { ate: true, kind: 'banana', ...gains };
   }
   if (state.carried.berries > 0) {
-    const before = state.energy;
     state.carried.berries -= 1;
     removeFromStack(state.carriedStack, 'berries', 1);
-    state.energy = Math.min(
-      state.maxEnergy,
-      state.energy + CONFIG.SURVIVAL.BERRY_ENERGY_RESTORE
+    const gains = applyFood(
+      CONFIG.SURVIVAL.BERRY_ENERGY_RESTORE,
+      CONFIG.SURVIVAL.BERRY_HUNGER_RESTORE
     );
-    state.lowEnergyBlocked = false;
-    return { ate: true, kind: 'berries', restored: state.energy - before };
+    return { ate: true, kind: 'berries', ...gains };
   }
-  return { ate: false, kind: null, restored: 0 };
+  return { ate: false, kind: null, restored: 0, hungerRestored: 0 };
 }
 
 export function getSurvivalHudView(state: SurvivalState, biome: BiomeId): SurvivalHudView {
   const roundedEnergy = Math.max(0, Math.min(state.maxEnergy, Math.round(state.energy)));
-  const bestFoodKind: SurvivalHudView['bestFoodKind'] =
-    state.energy < state.maxEnergy
-      ? state.cookedMeat > 0
-        ? 'cookedMeat'
-        : state.roastedBanana > 0
-          ? 'roastedBanana'
-          : state.cookedFish > 0
-            ? 'cookedFish'
-            : state.carried.banana > 0
-              ? 'banana'
-              : state.carried.berries > 0
-                ? 'berries'
-                : null
-      : null;
+  const roundedHunger = Math.max(0, Math.min(state.maxHunger, Math.round(state.hunger)));
+  const needsFood = state.energy < state.maxEnergy || state.hunger < state.maxHunger;
+  const bestFoodKind: SurvivalHudView['bestFoodKind'] = needsFood
+    ? state.cookedMeat > 0
+      ? 'cookedMeat'
+      : state.roastedBanana > 0
+        ? 'roastedBanana'
+        : state.cookedFish > 0
+          ? 'cookedFish'
+          : state.carried.banana > 0
+            ? 'banana'
+            : state.carried.berries > 0
+              ? 'berries'
+              : null
+    : null;
 
   const totalWood = state.stashed.wood + state.carried.wood;
 
@@ -2033,6 +2050,10 @@ export function getSurvivalHudView(state: SurvivalState, biome: BiomeId): Surviv
     shells: state.carried.shell + state.stashed.shell,
     energy: roundedEnergy,
     maxEnergy: state.maxEnergy,
+    hunger: roundedHunger,
+    maxHunger: state.maxHunger,
+    isHungry: roundedHunger <= CONFIG.SURVIVAL.HUNGER_LOW_THRESHOLD,
+    isStarving: state.hunger <= 0,
     backpackUsed: getBackpackUsed(state),
     backpackCapacity: state.backpackCapacity,
     biome,
@@ -2155,6 +2176,8 @@ export function stepSurvivalSystem(
   state.rangedShotTarget = null;
 
   const prevRoundedEnergy = Math.round(state.energy);
+  const prevRoundedHunger = Math.round(state.hunger);
+  const prevStarving = state.hunger <= 0;
   const prevNearCamp = state.nearCampfire;
   const prevFullBlocked = state.backpackFullBlocked;
   const prevLowBlocked = state.lowEnergyBlocked;
@@ -2728,6 +2751,23 @@ export function stepSurvivalSystem(
         state.energy = Math.max(1, state.energy - drainRate * dt);
       }
     }
+  }
+
+  // Hunger passive & exertion drain; starvation drains energy and can cause defeat
+  let hungerDrain = CONFIG.SURVIVAL.HUNGER_PASSIVE_DRAIN_PER_SEC;
+  if (moved) {
+    hungerDrain += isSwimming
+      ? CONFIG.SURVIVAL.HUNGER_SWIM_DRAIN_PER_SEC
+      : CONFIG.SURVIVAL.HUNGER_MOVE_DRAIN_PER_SEC;
+  }
+  if (state.nearCampfire && state.fireLit && !moved) {
+    hungerDrain *= 0.75;
+  }
+  state.hunger = Math.max(0, state.hunger - hungerDrain * dt);
+  if (state.hunger <= 0) {
+    const starveDrain = CONFIG.SURVIVAL.STARVATION_ENERGY_DRAIN_PER_SEC * dt;
+    state.energy = Math.max(0, state.energy - starveDrain);
+    damageTaken += starveDrain;
   }
 
   // Active snake/scorpion venom DoT (warmth of Lv 3+ lit campfire gently burns off poison)
@@ -3497,8 +3537,8 @@ export function stepSurvivalSystem(
     if (targetActor) {
       const preySpec = getAnimalSpecies(targetActor.speciesId);
       const bowDmg = 2 + (bowLvl >= 3 ? 1 : 0);
-      const hitRes = damageAnimalActor(targetActor, bowDmg, playerX, playerZ);
-      state.energy = Math.max(0, state.energy - CONFIG.SURVIVAL.HARVEST_ENERGY_COST_HUNT * 0.75);
+      const hitRes = damageAnimalActor(targetActor, bowDmg, playerX, playerZ, world);
+      state.energy = Math.max(1, state.energy - CONFIG.SURVIVAL.HARVEST_ENERGY_COST_HUNT * 0.75);
       meleeStrike = {
         actorId: targetActor.id,
         speciesId: targetActor.speciesId,
@@ -3535,7 +3575,7 @@ export function stepSurvivalSystem(
           stunnedCount += 1;
           if (isHostilePredatorActor(actor)) {
             const preySpec = getAnimalSpecies(actor.speciesId);
-            const hitRes = damageAnimalActor(actor, hammerDmg, playerX, playerZ);
+            const hitRes = damageAnimalActor(actor, hammerDmg, playerX, playerZ, world);
             if (!meleeStrike) {
               meleeStrike = {
                 actorId: actor.id,
@@ -3701,8 +3741,8 @@ export function stepSurvivalSystem(
         if (bowEquipped && preyActor && preySpec) {
           const bowLvl = state.weaponLevels.bow;
           const bowDmg = 2 + (bowLvl >= 3 ? 1 : 0);
-          const hitRes = damageAnimalActor(preyActor, bowDmg, playerX, playerZ);
-          state.energy = Math.max(0, state.energy - CONFIG.SURVIVAL.HARVEST_ENERGY_COST_HUNT * 0.8);
+          const hitRes = damageAnimalActor(preyActor, bowDmg, playerX, playerZ, world);
+          state.energy = Math.max(1, state.energy - CONFIG.SURVIVAL.HARVEST_ENERGY_COST_HUNT * 0.8);
           pushWeaponXp('bow', 11);
           arrowShot = {
             fromX: playerX,
@@ -3739,7 +3779,7 @@ export function stepSurvivalSystem(
                 Math.hypot(a.x - preyActor.x, a.z - preyActor.z) <= 4.5
             );
             if (secondPrey) {
-              const secHit = damageAnimalActor(secondPrey, bowDmg, playerX, playerZ);
+              const secHit = damageAnimalActor(secondPrey, bowDmg, playerX, playerZ, world);
               if (secHit.defeated) {
                 state.huntedCount += 1;
                 state.coins += 2;
@@ -3762,7 +3802,7 @@ export function stepSurvivalSystem(
                 : activeWeapon === 'hammer' && state.unlockedWeapons.hammer
                   ? 2 + (state.weaponLevels.hammer >= 3 ? 1 : 0)
                   : 1 + (state.weaponLevels.axe >= 3 ? 1 : 0);
-            const hitRes = damageAnimalActor(preyActor, dmg, playerX, playerZ);
+            const hitRes = damageAnimalActor(preyActor, dmg, playerX, playerZ, world);
             state.meleeCombatCooldown = CONFIG.SURVIVAL.MELEE_STRIKE_COOLDOWN_SEC;
             state.energy = Math.max(1, state.energy - CONFIG.SURVIVAL.HARVEST_ENERGY_COST_HUNT * 0.5);
             state.activeBuildId = null;
@@ -4004,6 +4044,9 @@ export function stepSurvivalSystem(
           state.carriedStack.push(node.kind);
         }
         state.energy = Math.max(1, state.energy - node.energyCost);
+        if (node.kind !== 'berries') {
+          state.hunger = Math.max(0, state.hunger - CONFIG.SURVIVAL.HUNGER_HARVEST_COST);
+        }
         node.cooldownRemaining = node.regrowDuration;
         pushXp(node.kind === 'wood' || node.kind === 'fish' ? 8 : 6);
         harvested = {
@@ -4050,6 +4093,7 @@ export function stepSurvivalSystem(
           state.carriedStack.push('fish');
         }
         state.energy = Math.max(1, state.energy - CONFIG.SURVIVAL.HARVEST_ENERGY_COST_FISHING);
+        state.hunger = Math.max(0, state.hunger - CONFIG.SURVIVAL.HUNGER_HARVEST_COST);
         const fishCoins = prey.speciesId === 'golden_snapper' ? 4 : 2;
         state.coins += fishCoins;
         earnedCoins += fishCoins;
@@ -4094,6 +4138,7 @@ export function stepSurvivalSystem(
         }
         state.huntedCount += 1;
         state.energy = Math.max(1, state.energy - CONFIG.SURVIVAL.HARVEST_ENERGY_COST_HUNT);
+        state.hunger = Math.max(0, state.hunger - CONFIG.SURVIVAL.HUNGER_HARVEST_COST);
         const bonusCoins =
           (prey.category === 'night_predator' ? 3 : 1) +
           (state.hasSpear && state.weaponLevels.spear >= 5 ? 2 : 0);
@@ -4186,6 +4231,8 @@ export function stepSurvivalSystem(
     depositedToCamp > 0 ||
     discoveredSpecies.length > 0 ||
     Math.round(state.energy) !== prevRoundedEnergy ||
+    Math.round(state.hunger) !== prevRoundedHunger ||
+    (state.hunger <= 0) !== prevStarving ||
     state.nearCampfire !== prevNearCamp ||
     state.fireLit !== prevFireLit ||
     Math.ceil(state.venomTimer) !== prevVenomSec ||
@@ -4279,6 +4326,7 @@ export interface SavedRunSnapshot {
     huntedCount: number;
     coins: number;
     energy: number;
+    hunger?: number;
     hasSpear: boolean;
     hasFireSpear: boolean;
     equippedWeapon: WeaponId;
@@ -4350,6 +4398,7 @@ export function exportSavedRunSnapshot(
       huntedCount: state.huntedCount,
       coins: state.coins,
       energy: Number(state.energy.toFixed(2)),
+      hunger: Number(state.hunger.toFixed(2)),
       hasSpear: state.hasSpear,
       hasFireSpear: state.hasFireSpear,
       equippedWeapon: state.equippedWeapon,
@@ -4509,7 +4558,14 @@ export function restoreSavedRunSnapshot(
 
   state.maxEnergy = recomputeMaxEnergy(state);
   state.backpackCapacity = recomputeBackpackCapacity(state);
-  state.energy = Math.max(10, Math.min(state.maxEnergy, Number(saved.energy) || state.maxEnergy));
+  state.energy =
+    typeof saved.energy === 'number' && Number.isFinite(saved.energy)
+      ? Math.max(1, Math.min(state.maxEnergy, saved.energy))
+      : state.maxEnergy;
+  state.hunger =
+    typeof saved.hunger === 'number' && Number.isFinite(saved.hunger)
+      ? Math.max(0, Math.min(state.maxHunger, saved.hunger))
+      : state.maxHunger;
 
   state.dayCount = Math.max(1, Number(saved.dayCount) || 1);
   if (
