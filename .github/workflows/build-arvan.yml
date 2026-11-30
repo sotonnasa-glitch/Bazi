@@ -71,13 +71,13 @@ jobs:
           echo "::add-mask::$CLEAN"
           echo "token=$CLEAN" >> "$GITHUB_OUTPUT"
 
-      - name: 7b. Deploy Edge bundle to jazireh-bagha
+      - name: 7b. Deploy Edge bundle to jazireh-bagha-v2
         if: ${{ env.ARVAN_API_KEY != '' }}
         id: arvan-deploy
         uses: hatamiarash7/ar-ec-action@v1
         with:
           auth: ${{ steps.arvan-auth.outputs.token }}
-          app: jazireh-bagha
+          app: jazireh-bagha-v2
           file: arvan-edge-worker.js
           working-directory: dist
 
@@ -96,7 +96,7 @@ jobs:
           elif [ "$STATUS" = "403" ]; then
             echo "::error::ARVAN_API_KEY lacks Edge Computing / CDN permissions (HTTP 403 Forbidden)."
           else
-            echo "::notice::Arvan API status ${STATUS}. Check that Edge app 'jazireh-bagha' exists under this account and that deployment payload was accepted."
+            echo "::notice::Arvan API status ${STATUS}. Check that Edge app 'jazireh-bagha-v2' exists under this account and that deployment payload was accepted."
           fi
 
       - name: 8. Verify Deployment status and live Edge URL
@@ -107,7 +107,7 @@ jobs:
           echo "Deployment Status: ${{ steps.arvan-deploy.outputs.status }}"
           echo "Created At: ${{ steps.arvan-deploy.outputs.created-at }}"
 
-          BASE_URL="https://jazireh-bagha.mahdihatami2024-wzzyv.arvanedge.ir"
+          BASE_URL="https://jazireh-bagha-v2.mahdihatami2024-wzzyv.arvanedge.ir"
           HEALTH_OK=0
           for i in 1 2 3 4 5 6; do
             BODY="$(curl -fsS --max-time 10 "${BASE_URL}/healthz" || true)"
