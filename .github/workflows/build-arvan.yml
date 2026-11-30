@@ -89,14 +89,43 @@ jobs:
           STATUS="$(curl -s -o /tmp/arvan_diag.json -w '%{http_code}' \
             -H "Authorization: Apikey ${CLEAN}" \
             -H "Accept: application/json" \
-            "https://napi.arvancloud.ir/ec/v1/edge-computes")"
-          echo "Arvan EC API GET /edge-computes HTTP status: ${STATUS}"
+            "https://napi.arvancloud.ir/edge-computing/v1/edge-computes?per_page=100")"
+          echo "Arvan Edge API GET /edge-computes HTTP status: ${STATUS}"
           if [ "$STATUS" = "401" ]; then
-            echo "::error::ARVAN_API_KEY was rejected (HTTP 401 Unauthorized). Generate a new Machine User API Key in ArvanCloud Panel -> Profile -> API Keys."
+            echo "::error::ARVAN_API_KEY was rejected by the Edge Computing API (HTTP 401 Unauthorized). Generate a new Machine User API Key in ArvanCloud Panel -> Profile -> API Keys."
           elif [ "$STATUS" = "403" ]; then
-            echo "::error::ARVAN_API_KEY lacks Edge Computing / CDN permissions (HTTP 403 Forbidden)."
+            echo "::error::ARVAN_API_KEY lacks Edge Computing permissions (HTTP 403 Forbidden)."
+          elif [ "$STATUS" = "200" ]; then
+            python3 - <<'PY'
+          import json
+          target = "jazireh-bagha-v2"
+          with open("/tmp/arvan_diag.json", encoding="utf-8") as f:
+              payload = json.load(f)
+          found = False
+          count = 0
+          def walk(value):
+              global found, count
+              if isinstance(value, dict):
+                  for key in ("name", "slug", "app", "application", "application_name"):
+                      item = value.get(key)
+                      if isinstance(item, str):
+                          count += 1
+                          if item == target:
+                              found = True
+                  for child in value.values():
+                      walk(child)
+              elif isinstance(value, list):
+                  for child in value:
+                      walk(child)
+          walk(payload)
+          if found:
+              print("Arvan diagnostic: target application jazireh-bagha-v2 is visible to this API token.")
+          else:
+              print("Arvan diagnostic: API list is readable, but target application jazireh-bagha-v2 was not found by name/slug.")
+              print("Check the exact Edge application name and that this Machine User can access it.")
+          PY
           else
-            echo "::notice::Arvan API status ${STATUS}. Check that Edge app 'jazireh-bagha-v2' exists under this account and that deployment payload was accepted."
+            echo "::notice::Arvan Edge API returned HTTP ${STATUS}. Inspect the API response shape/status before retrying deployment."
           fi
 
       - name: 8. Verify Deployment status and live Edge URL
