@@ -80,6 +80,9 @@ export type BlockedReason =
   | 'need_fire_level'
   | 'need_wood'
   | 'need_bones'
+  | 'need_camp_buildings'
+  | 'need_temple_relic'
+  | 'need_player_level'
   | 'cooldown';
 
 export interface DisasterChallengeState {
@@ -252,7 +255,7 @@ export interface SurvivalState {
   needSpearBlocked: boolean;
   needSpearHuntBlocked: boolean;
   predatorAlert: boolean;
-  nearbyPad: { id: CampUpgradeId; cost: number; totalWood: number } | null;
+  nearbyPad: { id: CampUpgradeId; cost: number; totalWood: number; lockReasonFa?: string } | null;
   nearbyLandmark: { id: StrangeLandmarkId; cooldown: number; specialCooldown: number } | null;
   stashedTotalForCoin: number;
   fireStokeAnimTimer: number;
@@ -479,7 +482,7 @@ export interface SurvivalHudView {
   activeAction: SurvivalActionKind;
   focusedTarget: FocusedTargetInfo | null;
   buildings: Record<CampUpgradeId, boolean>;
-  nearbyPad: { id: CampUpgradeId; cost: number; totalWood: number } | null;
+  nearbyPad: { id: CampUpgradeId; cost: number; totalWood: number; lockReasonFa?: string } | null;
   nearbyLandmark: { id: StrangeLandmarkId; cooldown: number; specialCooldown: number } | null;
   wildlifeDifficulty: WildlifeDifficulty;
 }
@@ -501,7 +504,11 @@ function mapPropToHarvestConfig(
     prop.kind === 'jungle' ||
     prop.kind === 'pine' ||
     prop.kind === 'banyan' ||
-    prop.kind === 'willow'
+    prop.kind === 'willow' ||
+    prop.kind === 'baobab' ||
+    prop.kind === 'bamboo' ||
+    prop.kind === 'mangrove' ||
+    prop.kind === 'maple'
   ) {
     return {
       kind: 'wood',
@@ -1427,8 +1434,65 @@ export function inspectMysterySpot(
   };
 }
 
+export function getBoatBuildLock(state: SurvivalState): {
+  blockedReason?: BlockedReason;
+  reasonFa?: string;
+} {
+  const missingStructures: string[] = [];
+  if (!state.buildings.shelter) missingStructures.push('پناهگاه');
+  if (!state.buildings.rack) missingStructures.push('قفسه کوله');
+  if (!state.buildings.pier) missingStructures.push('اسکله');
+  if (missingStructures.length > 0) {
+    return {
+      blockedReason: 'need_camp_buildings',
+      reasonFa: `کشتی نجات (ابتدا ${missingStructures.join('، ')} را بساز)`,
+    };
+  }
+  if (!state.templeRelicClaimed) {
+    return {
+      blockedReason: 'need_temple_relic',
+      reasonFa: 'کشتی نجات (ابتدا ۴ استخوان و معبد مدفون را باز کن)',
+    };
+  }
+  const minFire = CONFIG.SURVIVAL.BOAT_MIN_FIRE_LEVEL;
+  if (!state.fireLit || state.fireLevel < minFire) {
+    return {
+      blockedReason: 'need_fire_level',
+      reasonFa: `کشتی نجات (نیاز به آتش سطح ${toPersianDigits(minFire)})`,
+    };
+  }
+  const minPlayer = CONFIG.SURVIVAL.VICTORY_MIN_LEVEL;
+  if (state.playerLevel < minPlayer) {
+    return {
+      blockedReason: 'need_player_level',
+      reasonFa: `کشتی نجات (نیاز به سطح ${toPersianDigits(minPlayer)} شخصیت)`,
+    };
+  }
+  const cost = CONFIG.SURVIVAL.BUILD_COSTS.boat;
+  const totalWood = state.stashed.wood + state.carried.wood;
+  if (totalWood < cost) {
+    return {
+      blockedReason: 'need_wood',
+      reasonFa: `کشتی چوبی نجات (${toPersianDigits(totalWood)}/${toPersianDigits(cost)} چوب)`,
+    };
+  }
+  return {};
+}
+
+export function isBoatVictoryReady(state: SurvivalState): boolean {
+  return (
+    state.buildings.boat &&
+    state.buildings.shelter &&
+    state.buildings.rack &&
+    state.buildings.pier &&
+    state.templeRelicClaimed &&
+    state.fireLevel >= CONFIG.SURVIVAL.BOAT_MIN_FIRE_LEVEL &&
+    state.playerLevel >= CONFIG.SURVIVAL.VICTORY_MIN_LEVEL
+  );
+}
+
 export function triggerVictoryVoyage(state: SurvivalState): boolean {
-  if (!state.buildings.boat || state.playerLevel < CONFIG.SURVIVAL.VICTORY_MIN_LEVEL) {
+  if (!isBoatVictoryReady(state)) {
     return false;
   }
   state.gameOutcome = 'victory';
@@ -1447,6 +1511,9 @@ function getWorldEventActiveDuration(kind: WorldEventKind): number {
   if (kind === 'winter_frost') return ev.WINTER_DURATION_SEC;
   if (kind === 'earthquake') return ev.EARTHQUAKE_DURATION_SEC;
   if (kind === 'lightning_storm') return ev.LIGHTNING_STORM_DURATION_SEC;
+  if (kind === 'cyclone') return ev.CYCLONE_DURATION_SEC;
+  if (kind === 'blood_moon') return ev.BLOOD_MOON_DURATION_SEC;
+  if (kind === 'solar_flare') return ev.SOLAR_FLARE_DURATION_SEC;
   return 0;
 }
 
@@ -1483,6 +1550,21 @@ export function getWorldEventNoticeText(
       ? 'ابرهای تیره جمع شدند! توفان صاعقه نزدیک است!'
       : 'توفان سهمگین صاعقه! رعدوبرق پی‌درپی بر جزیره می‌کوبد!';
   }
+  if (kind === 'cyclone') {
+    return phase === 'warning'
+      ? 'هشدار گردباد! بادهای چرخان به جزیره نزدیک می‌شوند!'
+      : 'گردباد دریایی رسید! از گرداب‌های بادی جاخالی بده!';
+  }
+  if (kind === 'blood_moon') {
+    return phase === 'warning'
+      ? 'ماه خونین طلوع می‌کند! سایه‌ها و شکارچیان جنگل بیدار می‌شوند!'
+      : 'ماه خونین نفرین‌شده! شکارچیان نقاب‌دار و درندگان تهاجمی شدند!';
+  }
+  if (kind === 'solar_flare') {
+    return phase === 'warning'
+      ? 'شراره خورشیدی در آسمان شعله‌ور شد! آماده بارش گوی‌های آتشین باش!'
+      : 'طوفان شراره خورشیدی! گوی‌های سوزان از آسمان فرود می‌آیند — جاخالی بده!';
+  }
   if (kind === 'autumn_breeze') {
     return 'فصل نادر پاییز! برگ‌های نارنجی جزیره را پوشاندند و گیاهان سریع‌تر می‌رویند!';
   }
@@ -1504,7 +1586,10 @@ export function triggerWorldEvent(
     (kind === 'tsunami' ||
       kind === 'volcano_eruption' ||
       kind === 'earthquake' ||
-      kind === 'lightning_storm');
+      kind === 'lightning_storm' ||
+      kind === 'cyclone' ||
+      kind === 'blood_moon' ||
+      kind === 'solar_flare');
   state.eventPhase = needsWarning ? 'warning' : 'active';
   state.eventTimer = needsWarning ? evCfg.WARNING_SEC : getWorldEventActiveDuration(kind);
 
@@ -1593,6 +1678,42 @@ function createChallengeForEvent(kind: WorldEventKind): DisasterChallengeState |
       rewardXp: 20,
     };
   }
+  if (kind === 'cyclone') {
+    return {
+      event: 'cyclone',
+      titleFa: 'چالش گردباد دریایی',
+      goalFa: 'از گرداب‌های باد فرار کن و دوام بیاور',
+      status: 'active',
+      dodgedCount: 0,
+      hitsTaken: 0,
+      rewardCoins: 12,
+      rewardXp: 24,
+    };
+  }
+  if (kind === 'blood_moon') {
+    return {
+      event: 'blood_moon',
+      titleFa: 'چالش ماه خونین',
+      goalFa: 'در برابر حمله شکارچیان شب و آدم‌شکار نقاب‌دار دوام بیاور',
+      status: 'active',
+      dodgedCount: 0,
+      hitsTaken: 0,
+      rewardCoins: 16,
+      rewardXp: 32,
+    };
+  }
+  if (kind === 'solar_flare') {
+    return {
+      event: 'solar_flare',
+      titleFa: 'چالش شراره خورشیدی',
+      goalFa: 'از برخورد گوی‌های آتشین شراره جاخالی بده',
+      status: 'active',
+      dodgedCount: 0,
+      hitsTaken: 0,
+      rewardCoins: 13,
+      rewardXp: 26,
+    };
+  }
   return null;
 }
 
@@ -1627,6 +1748,18 @@ function applyWorldEventActiveEffects(state: SurvivalState, kind: WorldEventKind
   } else if (kind === 'lightning_storm') {
     state.coins += 5;
     awardXp(state, 15);
+  } else if (kind === 'cyclone') {
+    state.weather = 'storm';
+    state.weatherTimer = getWorldEventActiveDuration(kind);
+    state.coins += 6;
+    awardXp(state, 16);
+  } else if (kind === 'blood_moon') {
+    state.coins += 8;
+    awardXp(state, 22);
+  } else if (kind === 'solar_flare') {
+    state.coins += 7;
+    state.energy = Math.min(state.maxEnergy, state.energy + 10);
+    awardXp(state, 18);
   } else if (kind === 'autumn_breeze') {
     state.season = 'autumn';
     state.coins += 4;
@@ -1957,10 +2090,7 @@ export function getSurvivalHudView(state: SurvivalState, biome: BiomeId): Surviv
     secretsTotal: Math.max(CONFIG.SURVIVAL.SECRETS_COUNT, state.secretSpots.length),
     mysteriesFound: state.discoveredMysteries.length,
     mysteriesTotal: Math.max(CONFIG.SURVIVAL.MYSTERY_SPOTS_COUNT, state.mysterySpots.length),
-    canVictoryVoyage:
-      state.buildings.boat &&
-      state.playerLevel >= CONFIG.SURVIVAL.VICTORY_MIN_LEVEL &&
-      state.gameOutcome === 'playing',
+    canVictoryVoyage: isBoatVictoryReady(state) && state.gameOutcome === 'playing',
     gameOutcome: state.gameOutcome,
     nearCampfire: state.nearCampfire,
     backpackFullBlocked: state.backpackFullBlocked,
@@ -1983,7 +2113,7 @@ const PAD_NAMES_FA: Record<CampUpgradeId, string> = {
   shelter: 'پناهگاه چوبی',
   rack: 'ارتقای کوله',
   pier: 'اسکله ماهیگیری',
-  boat: 'قایق چوبی کمپ',
+  boat: 'کشتی چوبی نجات',
 };
 
 export function stepSurvivalSystem(
@@ -2167,7 +2297,8 @@ export function stepSurvivalSystem(
         (ended === 'tsunami' ||
           ended === 'volcano_eruption' ||
           ended === 'earthquake' ||
-          ended === 'lightning_storm') &&
+          ended === 'lightning_storm' ||
+          ended === 'cyclone') &&
         state.weather === 'storm'
       ) {
         state.weather = 'clear';
@@ -2215,6 +2346,13 @@ export function stepSurvivalSystem(
         eventEndedNotice = 'لرزش زمین آرام گرفت و جزیره استوار شد';
       } else if (ended === 'lightning_storm') {
         eventEndedNotice = 'توفان صاعقه فروکش کرد و آسمان آرام شد';
+      } else if (ended === 'cyclone') {
+        state.stashed.wood += 3;
+        eventEndedNotice = 'گردباد دریایی فروکش کرد و ۳ چوب رانده‌شده برجای گذاشت';
+      } else if (ended === 'blood_moon') {
+        eventEndedNotice = 'طلسم ماه خونین شکست و شکارچیان شب عقب نشستند';
+      } else if (ended === 'solar_flare') {
+        eventEndedNotice = 'شراره خورشیدی فرونشست و آسمان خنک شد';
       }
     }
   } else {
@@ -2224,14 +2362,17 @@ export function stepSurvivalSystem(
       const evRoll =
         Math.abs(Math.sin(state.eventTick * 17.31 + state.dayCount * 3.17) * 43758.5453) % 1;
       let chosen: Exclude<WorldEventKind, 'none'>;
-      if (evRoll < 0.12) chosen = 'low_tide';
-      else if (evRoll < 0.25) chosen = 'tsunami';
-      else if (evRoll < 0.38) chosen = 'volcano_eruption';
-      else if (evRoll < 0.5) chosen = 'meteor_shower';
-      else if (evRoll < 0.62) chosen = 'fish_frenzy';
-      else if (evRoll < 0.74) chosen = 'earthquake';
-      else if (evRoll < 0.86) chosen = 'lightning_storm';
-      else if (evRoll < 0.93) chosen = 'autumn_breeze';
+      if (evRoll < 0.08) chosen = 'low_tide';
+      else if (evRoll < 0.17) chosen = 'tsunami';
+      else if (evRoll < 0.26) chosen = 'volcano_eruption';
+      else if (evRoll < 0.35) chosen = 'meteor_shower';
+      else if (evRoll < 0.43) chosen = 'fish_frenzy';
+      else if (evRoll < 0.52) chosen = 'earthquake';
+      else if (evRoll < 0.61) chosen = 'lightning_storm';
+      else if (evRoll < 0.71) chosen = 'cyclone';
+      else if (evRoll < 0.81) chosen = 'blood_moon';
+      else if (evRoll < 0.90) chosen = 'solar_flare';
+      else if (evRoll < 0.95) chosen = 'autumn_breeze';
       else chosen = 'winter_frost';
       eventStarted = triggerWorldEvent(state, chosen, false);
     }
@@ -2263,7 +2404,7 @@ export function stepSurvivalSystem(
         : 0;
   state.seaLevelOffset += (targetSeaOffset - state.seaLevelOffset) * Math.min(1, dt * 1.45);
 
-  // 0D. Localized Disaster Hazards Around Player (Storm Lightning, Lightning Storm, Earthquake Rockfalls, Volcano Lava Boulders, Meteor Shower)
+  // 0D. Localized Disaster Hazards Around Player (Storm Lightning, Lightning Storm, Cyclone Whirlwinds, Solar Flares, Earthquake Rockfalls, Volcano Lava Boulders, Meteor Shower)
   const hazardStrikes: SurvivalStepResult['hazardStrikes'] = [];
   let damageTaken = 0;
   let campfireExtinguishedNotice: string | undefined;
@@ -2271,32 +2412,37 @@ export function stepSurvivalSystem(
   const activeHazardKind: HazardImpact['kind'] | null =
     state.eventPhase === 'active' && state.activeEvent === 'volcano_eruption'
       ? 'lava'
-      : state.eventPhase === 'active' && state.activeEvent === 'meteor_shower'
+      : state.eventPhase === 'active' &&
+          (state.activeEvent === 'meteor_shower' || state.activeEvent === 'solar_flare')
         ? 'meteor'
         : state.eventPhase === 'active' && state.activeEvent === 'earthquake'
           ? 'boulder'
-          : state.eventPhase === 'active' && state.activeEvent === 'lightning_storm'
-            ? 'lightning'
-            : state.weather === 'storm' && state.postEventBreatherTimer <= 0
+          : state.eventPhase === 'active' && state.activeEvent === 'cyclone'
+            ? 'whirlwind'
+            : state.eventPhase === 'active' && state.activeEvent === 'lightning_storm'
               ? 'lightning'
-              : null;
+              : state.weather === 'storm' && state.postEventBreatherTimer <= 0
+                ? 'lightning'
+                : null;
 
   if (activeHazardKind && state.gameOutcome === 'playing') {
     state.hazardSpawnTimer -= dt;
     if (state.hazardSpawnTimer <= 0 && state.hazardImpacts.length < 4) {
       state.hazardSpawnTimer =
-        state.activeEvent === 'lightning_storm'
-          ? 1.08
+        state.activeEvent === 'lightning_storm' || state.activeEvent === 'cyclone'
+          ? 1.04
           : activeHazardKind === 'boulder'
             ? 1.15
             : activeHazardKind === 'lava'
               ? 1.25
               : activeHazardKind === 'meteor'
-                ? 1.25
+                ? 1.18
                 : 3.1;
       const spawnBatch =
         state.eventPhase === 'active' &&
-        (state.activeEvent === 'earthquake' || state.activeEvent === 'volcano_eruption') &&
+        (state.activeEvent === 'earthquake' ||
+          state.activeEvent === 'volcano_eruption' ||
+          state.activeEvent === 'solar_flare') &&
         state.hazardImpacts.length <= 2
           ? 2
           : 1;
@@ -2311,7 +2457,14 @@ export function stepSurvivalSystem(
           kind: activeHazardKind,
           x: hx,
           z: hz,
-          radius: activeHazardKind === 'boulder' ? 2.55 : activeHazardKind === 'lava' ? 2.45 : 2.3,
+          radius:
+            activeHazardKind === 'boulder'
+              ? 2.55
+              : activeHazardKind === 'lava'
+                ? 2.45
+                : activeHazardKind === 'whirlwind'
+                  ? 2.45
+                  : 2.3,
           delayTimer: delay,
           maxDelay: delay,
           resolved: false,
@@ -2606,19 +2759,27 @@ export function stepSurvivalSystem(
       state.activeHuntActorId,
       state.torchTimer > 0,
       state.timeOfDay,
-      state.phase
+      state.phase,
+      state.activeEvent === 'blood_moon' && state.eventPhase === 'active'
     );
     discoveredSpecies = wRes.discoveredNew;
     state.predatorAlert = wRes.predatorNearby;
     predatorStrikes = wRes.predatorStrikes;
     for (const ps of wRes.predatorStrikes) {
       let dmg = Math.max(1, Math.round(ps.damage * wildlifeDmgMult));
+      if (state.activeEvent === 'blood_moon' && state.eventPhase === 'active') {
+        dmg = Math.ceil(dmg * 1.2);
+      }
       if (state.shellArmorCharges > 0) {
         dmg = Math.ceil(dmg * 0.5);
         state.shellArmorCharges -= 1;
       }
       state.energy = Math.max(0, state.energy - dmg);
       damageTaken += dmg;
+      if (state.disasterChallenge?.event === 'blood_moon' && state.disasterChallenge.status === 'active') {
+        state.disasterChallenge.hitsTaken += 1;
+        state.disasterChallenge.status = 'failed';
+      }
       if (ps.venomSec && ps.venomSec > 0) {
         state.venomTimer = Math.max(state.venomTimer, ps.venomSec);
         poisonedSec = Math.max(poisonedSec ?? 0, ps.venomSec);
@@ -2669,7 +2830,12 @@ export function stepSurvivalSystem(
   }
 
   state.nearbyPad = closestPad
-    ? { id: closestPad.id, cost: CONFIG.SURVIVAL.BUILD_COSTS[closestPad.id], totalWood }
+    ? {
+        id: closestPad.id,
+        cost: CONFIG.SURVIVAL.BUILD_COSTS[closestPad.id],
+        totalWood,
+        lockReasonFa: closestPad.id === 'boat' ? getBoatBuildLock(state).reasonFa : undefined,
+      }
     : null;
 
   const getNodeDist = (n: HarvestNodeState): number => {
@@ -2808,19 +2974,21 @@ export function stepSurvivalSystem(
     };
   } else if (closestPad) {
     const cost = CONFIG.SURVIVAL.BUILD_COSTS[closestPad.id];
-    const boatNeedsFire = closestPad.id === 'boat' && (!state.fireLit || state.fireLevel < 5);
-    const blockedReason: BlockedReason | undefined = boatNeedsFire
-      ? 'need_fire_level'
-      : totalWood < cost
-        ? 'need_wood'
-        : undefined;
+    const boatLock = closestPad.id === 'boat' ? getBoatBuildLock(state) : {};
+    const blockedReason: BlockedReason | undefined =
+      closestPad.id === 'boat'
+        ? boatLock.blockedReason
+        : totalWood < cost
+          ? 'need_wood'
+          : undefined;
     focused = {
       kind: 'pad',
       id: closestPad.id,
       action: 'build',
-      labelFa: boatNeedsFire
-        ? 'قایق چوبی (نیاز به آتش سطح ۵)'
-        : `ساخت ${PAD_NAMES_FA[closestPad.id]} (${cost} چوب)`,
+      labelFa:
+        closestPad.id === 'boat' && boatLock.reasonFa
+          ? boatLock.reasonFa
+          : `ساخت ${PAD_NAMES_FA[closestPad.id]} (${toPersianDigits(cost)} چوب)`,
       x: closestPad.x,
       y: closestPad.y,
       z: closestPad.z,
@@ -2883,16 +3051,16 @@ export function stepSurvivalSystem(
       z: bestBone.z,
     };
   } else if (builtBoatPad) {
-    const canWinVoyage = state.playerLevel >= CONFIG.SURVIVAL.VICTORY_MIN_LEVEL;
+    const canWinVoyage = isBoatVictoryReady(state);
     focused = {
       kind: 'boat_voyage',
       id: 'boat_voyage',
       action: 'voyage',
       labelFa: canWinVoyage
-        ? 'سفر پیروزمندانه به خانه با قایق'
+        ? 'بادبان بکش! سفر پیروزمندانه به خانه'
         : state.boatVoyageCooldown > 0
-          ? `آماده‌سازی سفر دریایی (${Math.ceil(state.boatVoyageCooldown)} ث)`
-          : 'سفر دریایی با قایق (+سکه و ماهی)',
+          ? `آماده‌سازی سفر دریایی (${toPersianDigits(Math.ceil(state.boatVoyageCooldown))} ث)`
+          : 'گشت دریایی با کشتی (+سکه و ماهی)',
       x: builtBoatPad.x,
       y: builtBoatPad.y,
       z: builtBoatPad.z,
@@ -3084,16 +3252,24 @@ export function stepSurvivalSystem(
       const p = state.buildPads.find((pad) => pad.id === targetRequest.id && !state.buildings[pad.id]);
       if (p && Math.hypot(playerX - p.x, playerZ - p.z) <= CONFIG.SURVIVAL.HARVEST_RANGE_BUILD + 0.5) {
         const cost = CONFIG.SURVIVAL.BUILD_COSTS[p.id];
-        const boatNeedsFire = p.id === 'boat' && (!state.fireLit || state.fireLevel < 5);
+        const boatLock = p.id === 'boat' ? getBoatBuildLock(state) : {};
         focused = {
           kind: 'pad',
           id: p.id,
           action: 'build',
-          labelFa: `ساخت ${PAD_NAMES_FA[p.id]}`,
+          labelFa:
+            p.id === 'boat' && boatLock.reasonFa
+              ? boatLock.reasonFa
+              : `ساخت ${PAD_NAMES_FA[p.id]}`,
           x: p.x,
           y: p.y,
           z: p.z,
-          blockedReason: boatNeedsFire ? 'need_fire_level' : totalWood < cost ? 'need_wood' : undefined,
+          blockedReason:
+            p.id === 'boat'
+              ? boatLock.blockedReason
+              : totalWood < cost
+                ? 'need_wood'
+                : undefined,
           woodCost: cost,
         };
       }
@@ -3498,7 +3674,7 @@ export function stepSurvivalSystem(
           state.actionProgress = 1;
         }
       } else if (focused.kind === 'boat_voyage') {
-        if (state.playerLevel >= CONFIG.SURVIVAL.VICTORY_MIN_LEVEL) {
+        if (isBoatVictoryReady(state)) {
           boatVoyageVictoryReady = true;
         } else {
           state.boatVoyageCooldown = 20;
@@ -3511,7 +3687,7 @@ export function stepSurvivalSystem(
           }
           state.stashed.shell += 2;
           pushXp(20);
-          boatVoyageNotice = 'سفر دریایی با قایق: +۱۰ سکه، +۲ صدف و صید تازه!';
+          boatVoyageNotice = 'گشت دریایی با کشتی: +۱۰ سکه، +۲ صدف و صید تازه!';
         }
       } else if (focused.kind === 'node') {
         state.activeNodeId = focused.id;
@@ -3643,11 +3819,11 @@ export function stepSurvivalSystem(
   if (state.activeBuildId) {
     const pad = state.buildPads.find((p) => p.id === state.activeBuildId);
     const cost = pad ? CONFIG.SURVIVAL.BUILD_COSTS[pad.id] : 999;
-    const boatNeedsFire = pad?.id === 'boat' && state.fireLevel < 5;
+    const boatBlocked = pad?.id === 'boat' && Boolean(getBoatBuildLock(state).blockedReason);
     if (
       !pad ||
       state.buildings[pad.id] ||
-      boatNeedsFire ||
+      boatBlocked ||
       totalWood < cost ||
       Math.hypot(playerX - pad.x, playerZ - pad.z) > CONFIG.SURVIVAL.HARVEST_RANGE_BUILD + 0.45
     ) {

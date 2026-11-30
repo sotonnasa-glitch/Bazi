@@ -93,127 +93,250 @@
 .btn-game {
   position: relative;
   overflow: hidden;
-  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), filter 0.16s ease, box-shadow 0.16s ease;
+  border: 1px solid rgba(255, 255, 255, 0.34);
+  transition:
+    transform 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+    filter 0.16s ease,
+    box-shadow 0.18s ease,
+    border-color 0.16s ease;
   will-change: transform;
 }
 
-.btn-game:hover {
-  transform: translateY(-1px);
-  filter: brightness(1.05);
+.btn-game::before {
+  content: "";
+  position: absolute;
+  inset: 1px 4px auto 4px;
+  height: 36%;
+  border-radius: 999px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.36) 0%, rgba(255, 255, 255, 0) 100%);
+  pointer-events: none;
 }
 
-.btn-game:active {
-  transform: translateY(2px) scale(0.97);
+.btn-game:not(:disabled):hover {
+  transform: translateY(-2px);
+  filter: brightness(1.06) saturate(1.06);
+  border-color: rgba(255, 255, 255, 0.56);
+}
+
+.btn-game:not(:disabled):active {
+  transform: translateY(2px) scale(0.975);
+  filter: brightness(0.98);
+}
+
+.btn-game:focus-visible {
+  outline: 2px solid #fff8cc;
+  outline-offset: 2px;
+}
+
+.btn-game:disabled {
+  filter: saturate(0.75);
+}
+
+.btn-icon-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0.55rem;
+  background: rgba(255, 255, 255, 0.22);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  flex-shrink: 0;
+}
+
+.btn-compact {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.7),
+    inset 0 -2px 0 rgba(30, 15, 5, 0.28),
+    0 2px 0 rgba(65, 30, 6, 0.72),
+    0 5px 12px rgba(8, 32, 54, 0.24);
 }
 
 .btn-primary-amber {
-  background: linear-gradient(180deg, #ffbe47 0%, #f5931a 60%, #d46d0c 100%);
+  background: linear-gradient(180deg, #ffd059 0%, #f89d1c 54%, #d66d0a 100%);
+  border-color: rgba(255, 245, 196, 0.65);
   box-shadow:
-    inset 0 2px 0 rgba(255, 250, 214, 0.72),
-    inset 0 -3px 0 rgba(156, 65, 5, 0.42),
-    0 4px 0 #944207,
-    0 10px 22px rgba(14, 58, 94, 0.28);
+    inset 0 2px 0 rgba(255, 253, 224, 0.85),
+    inset 0 -3px 0 rgba(148, 58, 4, 0.45),
+    0 4px 0 #944006,
+    0 10px 24px rgba(180, 88, 12, 0.34);
 }
 
-.btn-primary-amber:active {
+.btn-primary-amber:not(:disabled):hover {
   box-shadow:
-    inset 0 2px 0 rgba(255, 250, 214, 0.6),
-    0 1px 0 #944207,
-    0 4px 10px rgba(14, 58, 94, 0.22);
+    inset 0 2px 0 rgba(255, 253, 224, 0.92),
+    inset 0 -3px 0 rgba(148, 58, 4, 0.45),
+    0 5px 0 #944006,
+    0 12px 28px rgba(245, 158, 11, 0.46);
+}
+
+.btn-primary-amber:not(:disabled):active {
+  box-shadow:
+    inset 0 2px 0 rgba(255, 250, 214, 0.65),
+    0 1px 0 #944006,
+    0 4px 10px rgba(14, 58, 94, 0.24);
 }
 
 .btn-emerald {
-  background: linear-gradient(180deg, #34d399 0%, #10b981 58%, #047857 100%);
+  background: linear-gradient(180deg, #4ade80 0%, #10b981 54%, #047857 100%);
+  border-color: rgba(209, 250, 229, 0.62);
   box-shadow:
-    inset 0 2px 0 rgba(209, 250, 229, 0.62),
-    inset 0 -3px 0 rgba(6, 78, 59, 0.42),
+    inset 0 2px 0 rgba(236, 253, 245, 0.78),
+    inset 0 -3px 0 rgba(6, 78, 59, 0.46),
     0 4px 0 #065f46,
-    0 10px 20px rgba(10, 54, 82, 0.26);
+    0 10px 22px rgba(5, 120, 87, 0.32);
 }
 
-.btn-emerald:active {
+.btn-emerald:not(:disabled):hover {
   box-shadow:
-    inset 0 2px 0 rgba(209, 250, 229, 0.55),
+    inset 0 2px 0 rgba(236, 253, 245, 0.88),
+    inset 0 -3px 0 rgba(6, 78, 59, 0.46),
+    0 5px 0 #065f46,
+    0 12px 26px rgba(16, 185, 129, 0.44);
+}
+
+.btn-emerald:not(:disabled):active {
+  box-shadow:
+    inset 0 2px 0 rgba(209, 250, 229, 0.58),
     0 1px 0 #065f46;
 }
 
 .btn-ocean {
-  background: linear-gradient(180deg, #38bdf8 0%, #0284c7 62%, #0369a1 100%);
+  background: linear-gradient(180deg, #56ccf2 0%, #0284c7 56%, #0369a1 100%);
+  border-color: rgba(224, 242, 254, 0.62);
   box-shadow:
-    inset 0 2px 0 rgba(224, 242, 254, 0.62),
-    inset 0 -3px 0 rgba(7, 89, 133, 0.45),
+    inset 0 2px 0 rgba(240, 249, 255, 0.78),
+    inset 0 -3px 0 rgba(7, 89, 133, 0.46),
     0 4px 0 #0c4a6e,
-    0 10px 20px rgba(10, 54, 82, 0.26);
+    0 10px 22px rgba(3, 105, 161, 0.32);
 }
 
-.btn-ocean:active {
+.btn-ocean:not(:disabled):hover {
   box-shadow:
-    inset 0 2px 0 rgba(224, 242, 254, 0.55),
+    inset 0 2px 0 rgba(240, 249, 255, 0.86),
+    inset 0 -3px 0 rgba(7, 89, 133, 0.46),
+    0 5px 0 #0c4a6e,
+    0 12px 26px rgba(14, 165, 233, 0.42);
+}
+
+.btn-ocean:not(:disabled):active {
+  box-shadow:
+    inset 0 2px 0 rgba(224, 242, 254, 0.58),
     0 1px 0 #0c4a6e;
 }
 
 .btn-violet {
-  background: linear-gradient(180deg, #a78bfa 0%, #7c3aed 62%, #5b21b6 100%);
+  background: linear-gradient(180deg, #b69cff 0%, #7c3aed 56%, #5b21b6 100%);
+  border-color: rgba(237, 233, 254, 0.6);
   box-shadow:
-    inset 0 2px 0 rgba(237, 233, 254, 0.6),
-    inset 0 -3px 0 rgba(76, 29, 149, 0.45),
+    inset 0 2px 0 rgba(245, 243, 255, 0.75),
+    inset 0 -3px 0 rgba(76, 29, 149, 0.46),
     0 4px 0 #4c1d95,
-    0 10px 20px rgba(10, 54, 82, 0.26);
+    0 10px 22px rgba(91, 33, 182, 0.32);
 }
 
-.btn-violet:active {
+.btn-violet:not(:disabled):hover {
+  box-shadow:
+    inset 0 2px 0 rgba(245, 243, 255, 0.85),
+    inset 0 -3px 0 rgba(76, 29, 149, 0.46),
+    0 5px 0 #4c1d95,
+    0 12px 26px rgba(139, 92, 246, 0.42);
+}
+
+.btn-violet:not(:disabled):active {
   box-shadow:
     inset 0 2px 0 rgba(237, 233, 254, 0.55),
     0 1px 0 #4c1d95;
 }
 
 .btn-crimson {
-  background: linear-gradient(180deg, #fb7185 0%, #e11d48 62%, #be123c 100%);
+  background: linear-gradient(180deg, #ff7c92 0%, #e11d48 56%, #be123c 100%);
+  border-color: rgba(255, 228, 230, 0.6);
   box-shadow:
-    inset 0 2px 0 rgba(255, 228, 230, 0.58),
-    inset 0 -3px 0 rgba(136, 19, 55, 0.45),
+    inset 0 2px 0 rgba(255, 241, 242, 0.74),
+    inset 0 -3px 0 rgba(136, 19, 55, 0.48),
     0 4px 0 #881337,
-    0 10px 20px rgba(10, 54, 82, 0.26);
+    0 10px 22px rgba(190, 18, 60, 0.32);
 }
 
-.btn-crimson:active {
+.btn-crimson:not(:disabled):hover {
+  box-shadow:
+    inset 0 2px 0 rgba(255, 241, 242, 0.85),
+    inset 0 -3px 0 rgba(136, 19, 55, 0.48),
+    0 5px 0 #881337,
+    0 12px 26px rgba(244, 63, 94, 0.44);
+}
+
+.btn-crimson:not(:disabled):active {
   box-shadow:
     inset 0 2px 0 rgba(255, 228, 230, 0.52),
     0 1px 0 #881337;
 }
 
 .btn-wood {
-  background: linear-gradient(180deg, #d78844 0%, #b46528 60%, #924b18 100%);
+  background: linear-gradient(180deg, #df934f 0%, #b86829 56%, #8e4716 100%);
+  border-color: rgba(255, 228, 178, 0.52);
   box-shadow:
-    inset 0 2px 0 rgba(255, 232, 188, 0.54),
-    inset 0 -3px 0 rgba(94, 42, 10, 0.45),
-    0 3px 0 #66300d,
-    0 8px 16px rgba(10, 48, 78, 0.24);
+    inset 0 2px 0 rgba(255, 239, 204, 0.68),
+    inset 0 -3px 0 rgba(94, 42, 10, 0.46),
+    0 3px 0 #5f2c0b,
+    0 8px 18px rgba(10, 48, 78, 0.28);
 }
 
-.btn-wood:active {
+.btn-wood:not(:disabled):hover {
+  box-shadow:
+    inset 0 2px 0 rgba(255, 239, 204, 0.78),
+    inset 0 -3px 0 rgba(94, 42, 10, 0.46),
+    0 4px 0 #5f2c0b,
+    0 10px 22px rgba(142, 71, 22, 0.36);
+}
+
+.btn-wood:not(:disabled):active {
   box-shadow:
     inset 0 2px 0 rgba(255, 232, 188, 0.5),
-    0 1px 0 #66300d;
+    0 1px 0 #5f2c0b;
+}
+
+.btn-parchment {
+  background: linear-gradient(180deg, #fffdf5 0%, #f8ebd0 65%, #ecd5a7 100%);
+  border-color: rgba(217, 174, 107, 0.85);
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.92),
+    inset 0 -2px 0 rgba(189, 144, 76, 0.35),
+    0 3px 0 #c9a469,
+    0 6px 14px rgba(34, 24, 10, 0.14);
+}
+
+.btn-parchment:not(:disabled):hover {
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.98),
+    inset 0 -2px 0 rgba(189, 144, 76, 0.35),
+    0 4px 0 #c9a469,
+    0 8px 18px rgba(180, 125, 42, 0.22);
+}
+
+.btn-parchment:not(:disabled):active {
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.7),
+    0 1px 0 #c9a469;
 }
 
 /* Keep legacy class aliases harmlessly mapped */
 .wood-btn-primary {
-  background: linear-gradient(180deg, #ffbe47 0%, #f5931a 60%, #d46d0c 100%);
+  background: linear-gradient(180deg, #ffd059 0%, #f89d1c 54%, #d66d0a 100%);
   box-shadow:
-    inset 0 2px 0 rgba(255, 250, 214, 0.72),
-    inset 0 -3px 0 rgba(156, 65, 5, 0.42),
-    0 4px 0 #944207,
-    0 10px 22px rgba(14, 58, 94, 0.28);
+    inset 0 2px 0 rgba(255, 253, 224, 0.85),
+    inset 0 -3px 0 rgba(148, 58, 4, 0.45),
+    0 4px 0 #944006,
+    0 10px 24px rgba(180, 88, 12, 0.34);
 }
 
 .wood-btn {
-  background: linear-gradient(180deg, #d78844 0%, #b46528 60%, #924b18 100%);
+  background: linear-gradient(180deg, #df934f 0%, #b86829 56%, #8e4716 100%);
   box-shadow:
-    inset 0 2px 0 rgba(255, 232, 188, 0.54),
-    inset 0 -3px 0 rgba(94, 42, 10, 0.45),
-    0 3px 0 #66300d,
-    0 8px 16px rgba(10, 48, 78, 0.24);
+    inset 0 2px 0 rgba(255, 239, 204, 0.68),
+    inset 0 -3px 0 rgba(94, 42, 10, 0.46),
+    0 3px 0 #5f2c0b,
+    0 8px 18px rgba(10, 48, 78, 0.28);
 }
 
 /* --- Keyframes for Action-Specific Button Animations --- */

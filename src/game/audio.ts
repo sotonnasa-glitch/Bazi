@@ -44,6 +44,9 @@ export function computeWeatherAmbienceProfile(
   const playScale = opts.isPlaying ? 1.0 : 0.68;
   const isTsunami = opts.activeEvent === 'tsunami';
   const isAutumnBreeze = opts.activeEvent === 'autumn_breeze';
+  const isCyclone = opts.activeEvent === 'cyclone';
+  const isBloodMoon = opts.activeEvent === 'blood_moon';
+  const isSolarFlare = opts.activeEvent === 'solar_flare';
 
   let rainIntensity = 0;
   let rainGain = 0.0001;
@@ -118,6 +121,29 @@ export function computeWeatherAmbienceProfile(
     windFilterHz += 110;
     windGustDepth = Math.min(0.55, windGustDepth + 0.12);
     windHowlGain = Math.max(windHowlGain, 0.005);
+  }
+
+  if (isCyclone) {
+    baseWind = Math.max(baseWind * 1.45, 0.165);
+    windFilterHz += 260;
+    windGustSpeed = Math.max(windGustSpeed * 1.35, 2.25);
+    windGustDepth = Math.min(0.68, windGustDepth + 0.24);
+    windHowlGain = Math.max(windHowlGain * 1.6, 0.038);
+    windHowlHz = 760;
+    surfWeatherMult *= 1.32;
+    surfFoamGain *= 1.4;
+  }
+
+  if (isBloodMoon) {
+    baseWind *= 1.2;
+    windFilterHz = Math.max(260, windFilterHz - 80);
+    windHowlGain = Math.max(windHowlGain, 0.009);
+    windHowlHz = 320;
+  }
+
+  if (isSolarFlare) {
+    baseWind *= 1.12;
+    windFilterHz += 150;
   }
 
   if (isTsunami) {
@@ -682,41 +708,45 @@ class IslandAudioEngine {
       );
     }
 
-    // Procedural Adaptive Music Motifs (plays gently on title too once user interacts)
+    // Procedural Adaptive Music Motifs (warm island kalimba/marimba harmonies + atmospheric chords)
     const activeMusic = isPlaying || env?.screen === 'title';
+    const isBloodMoonEvt = env?.activeEvent === 'blood_moon';
     if (activeMusic) {
       this.nextMusicNoteTimer -= dt;
       if (this.nextMusicNoteTimer <= 0) {
         this.musicStepIdx += 1;
-        if (isPlaying && this.currentDanger >= 0.45) {
-          this.nextMusicNoteTimer = 0.42 + (1 - this.currentDanger) * 0.22;
-          const dangerScale = [146.83, 155.56, 174.61, 220.0, 233.08];
-          const note = dangerScale[this.musicStepIdx % dangerScale.length];
+        if (isPlaying && (this.currentDanger >= 0.45 || isBloodMoonEvt)) {
+          this.nextMusicNoteTimer = isBloodMoonEvt ? 0.38 : 0.4 + (1 - this.currentDanger) * 0.2;
+          const dangerScale = [146.83, 155.56, 174.61, 220.0, 233.08, 293.66];
+          const note = dangerScale[(this.musicStepIdx * 2) % dangerScale.length];
           this.playMusicNote(
             note,
-            0.28,
+            0.34,
             'triangle',
-            0.028 * (0.6 + this.currentDanger * 0.6),
-            1200
+            0.03 * (0.65 + this.currentDanger * 0.55),
+            1350,
+            true
           );
         } else if (isPlaying && (isNight || this.currentMystic >= 0.45)) {
-          this.nextMusicNoteTimer = 0.92 + Math.random() * 0.58;
-          const mysticScale = [329.63, 392.0, 440.0, 493.88, 659.25, 587.33];
+          this.nextMusicNoteTimer = 0.78 + Math.random() * 0.48;
+          const mysticScale = [293.66, 349.23, 440.0, 523.25, 659.25, 587.33];
           const note = mysticScale[(this.musicStepIdx * 3) % mysticScale.length];
-          this.playMusicNote(note, 0.68, 'sine', 0.024, 2400);
+          this.playMusicNote(note, 0.76, 'sine', 0.028, 2600, true);
         } else {
-          this.nextMusicNoteTimer = isPlaying ? 0.74 + Math.random() * 0.5 : 0.9 + Math.random() * 0.55;
-          // D major pentatonic tropical kalimba / marimba
-          const dayScale = [293.66, 329.63, 369.99, 440.0, 493.88, 587.33];
-          const note = dayScale[(this.musicStepIdx * 2 + (this.musicStepIdx % 3)) % dayScale.length];
-          const rainSoft = 1 - rainIntensity * 0.35;
-          const titleSoft = isPlaying ? 1 : 0.72;
+          this.nextMusicNoteTimer = isPlaying ? 0.62 + Math.random() * 0.38 : 0.8 + Math.random() * 0.45;
+          // Expressive D major pentatonic + 9th island kalimba / acoustic marimba phrasing
+          const dayScale = [293.66, 329.63, 369.99, 440.0, 493.88, 587.33, 659.25, 739.99];
+          const phraseIdx = (this.musicStepIdx * 2 + (this.musicStepIdx % 4 === 0 ? 1 : 0)) % dayScale.length;
+          const note = dayScale[phraseIdx];
+          const rainSoft = 1 - rainIntensity * 0.32;
+          const titleSoft = isPlaying ? 1 : 0.76;
           this.playMusicNote(
             note,
-            0.44,
+            0.54,
             'sine',
-            0.025 * rainSoft * titleSoft,
-            2900 - rainIntensity * 900
+            0.028 * rainSoft * titleSoft,
+            3200 - rainIntensity * 900,
+            this.musicStepIdx % 3 === 0
           );
         }
       }
@@ -725,14 +755,21 @@ class IslandAudioEngine {
       if (isPlaying) {
         this.nextBassTimer -= dt;
         if (this.nextBassTimer <= 0) {
-          this.nextBassTimer = this.currentDanger >= 0.45 ? 0.48 : 1.55;
-          const bassFreq = this.currentDanger >= 0.45 ? 87.31 : isNight ? 110.0 : 146.83;
+          this.nextBassTimer = this.currentDanger >= 0.45 || isBloodMoonEvt ? 0.46 : 1.45;
+          const bassProgression =
+            this.currentDanger >= 0.45 || isBloodMoonEvt
+              ? [73.42, 87.31, 77.78, 98.0]
+              : isNight
+                ? [110.0, 98.0, 130.81, 110.0]
+                : [146.83, 110.0, 123.47, 98.0];
+          const bassFreq = bassProgression[Math.floor(this.musicStepIdx / 3) % bassProgression.length];
           this.playMusicNote(
             bassFreq,
-            this.currentDanger >= 0.45 ? 0.22 : 0.52,
+            this.currentDanger >= 0.45 || isBloodMoonEvt ? 0.26 : 0.62,
             'sine',
-            this.currentDanger >= 0.45 ? 0.042 : 0.02,
-            420
+            this.currentDanger >= 0.45 || isBloodMoonEvt ? 0.044 : 0.024,
+            460,
+            false
           );
         }
       }
@@ -759,7 +796,7 @@ class IslandAudioEngine {
     if (this.nextChirpTimer <= 0 && isPlaying) {
       this.nextChirpTimer = 3.0 + Math.random() * 4.2;
       if (weather === 'clear' || weather === 'fog') {
-        if (isNight) {
+        if (isNight || isBloodMoonEvt) {
           this.playCricketChirp();
         } else {
           this.playBirdChirp();
@@ -773,7 +810,8 @@ class IslandAudioEngine {
     duration: number,
     type: OscillatorType,
     peakGain: number,
-    filterHz: number
+    filterHz: number,
+    withHarmonic = false
   ): void {
     const ctx = this.ctx;
     if (!ctx || !this.musicBus || this.muted) return;
@@ -786,13 +824,27 @@ class IslandAudioEngine {
     lp.type = 'lowpass';
     lp.frequency.value = filterHz;
     g.gain.setValueAtTime(0.0001, t0);
-    g.gain.linearRampToValueAtTime(peakGain, t0 + 0.03);
+    g.gain.linearRampToValueAtTime(peakGain, t0 + 0.022);
     g.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
     osc.connect(lp);
     lp.connect(g);
     g.connect(this.musicBus);
     osc.start(t0);
     osc.stop(t0 + duration + 0.04);
+
+    if (withHarmonic && freq > 160) {
+      const over = ctx.createOscillator();
+      const og = ctx.createGain();
+      over.type = 'triangle';
+      over.frequency.setValueAtTime(freq * 1.5, t0 + 0.018);
+      og.gain.setValueAtTime(0.0001, t0 + 0.018);
+      og.gain.linearRampToValueAtTime(peakGain * 0.32, t0 + 0.045);
+      og.gain.exponentialRampToValueAtTime(0.0001, t0 + duration * 0.82);
+      over.connect(og);
+      og.connect(lp);
+      over.start(t0 + 0.018);
+      over.stop(t0 + duration + 0.04);
+    }
   }
 
   private playBirdChirp(): void {
@@ -1003,9 +1055,16 @@ class IslandAudioEngine {
     this.playNoiseBurst(0.28, 'lowpass', 750, 140, 0.2, 0.8, 0, true);
   }
 
-  public playPredatorGrowl(): void {
+  public playPredatorGrowl(isStalker = false): void {
     this.unlockAndStartAmbience();
     if (!this.ctx || this.muted) return;
+    if (isStalker) {
+      // Eerie sub-thump + bone rattle + chilling hiss for masked_stalker ambush
+      this.playTone(92, 44, 0.42, 'sawtooth', 0.13, 0, true, 640);
+      this.playTone(312, 168, 0.28, 'triangle', 0.08, 0.03, true, 1600);
+      this.playNoiseBurst(0.28, 'bandpass', 2400, 900, 0.11, 2.2, 0.02, true);
+      return;
+    }
     this.playTone(135, 78, 0.28, 'sawtooth', 0.085, 0, true, 780);
     this.playTone(195, 110, 0.22, 'triangle', 0.06, 0.02, true, 900);
   }
@@ -1110,6 +1169,27 @@ class IslandAudioEngine {
   public playEventAlert(kind: WorldEventKind): void {
     this.unlockAndStartAmbience();
     if (!this.ctx || this.muted) return;
+    if (kind === 'blood_moon') {
+      [220, 174.61, 146.83].forEach((f, idx) => {
+        this.playTone(f, f * 0.96, 0.46, 'sawtooth', 0.11, idx * 0.16, true, 1300);
+        this.playTone(f * 0.5, f * 0.48, 0.48, 'sine', 0.14, idx * 0.16, true, 700);
+      });
+      return;
+    }
+    if (kind === 'cyclone') {
+      this.playNoiseBurst(0.85, 'bandpass', 420, 1180, 0.16, 1.8, 0, true);
+      [349.23, 293.66, 233.08].forEach((f, idx) => {
+        this.playTone(f, f * 0.92, 0.34, 'triangle', 0.12, idx * 0.12, true, 2200);
+      });
+      return;
+    }
+    if (kind === 'solar_flare') {
+      [587.33, 440, 349.23].forEach((f, idx) => {
+        this.playTone(f, f * 1.04, 0.32, 'triangle', 0.12, idx * 0.11, true, 3200);
+        this.playTone(f * 0.5, f * 0.5, 0.35, 'sine', 0.09, idx * 0.11, true, 1400);
+      });
+      return;
+    }
     const isDanger =
       kind === 'tsunami' ||
       kind === 'volcano_eruption' ||

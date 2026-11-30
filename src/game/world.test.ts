@@ -25,6 +25,10 @@ test('generateIslandWorld produces large deterministic 6-region bridge-free isla
   assert.ok(kinds.has('banana'));
   assert.ok(kinds.has('banyan'));
   assert.ok(kinds.has('willow'));
+  assert.ok(kinds.has('baobab'));
+  assert.ok(kinds.has('bamboo'));
+  assert.ok(kinds.has('mangrove'));
+  assert.ok(kinds.has('maple'));
   assert.ok(kinds.has('rock'));
   assert.ok(kinds.has('bush'));
   assert.ok(kinds.has('shell'));

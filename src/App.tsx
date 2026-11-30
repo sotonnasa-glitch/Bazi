@@ -1,6 +1,8 @@
 import { forwardRef, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { SurvivalCompass } from './components/SurvivalCompass';
 import { VirtualJoystick } from './components/VirtualJoystick';
 import { soundEngine } from './game/audio';
+import { computeCompassSnapshot, type CompassSnapshot } from './game/compass';
 import {
   CONFIG,
   type AppScreenState,
@@ -40,7 +42,7 @@ const PAD_LABELS: Record<CampUpgradeId, string> = {
   shelter: 'پناهگاه چوبی',
   rack: 'ارتقای کوله',
   pier: 'اسکله ماهیگیری',
-  boat: 'قایق چوبی',
+  boat: 'کشتی چوبی نجات',
 };
 
 const PHASE_LABELS: Record<DayPhase, string> = {
@@ -106,6 +108,21 @@ const WORLD_EVENT_LABELS: Record<
     detail: 'آذرخش‌های پیاپی به سطح جزیره برخورد می‌کنند!',
     tone: 'danger',
   },
+  cyclone: {
+    title: 'گردباد دریایی سهمگین!',
+    detail: 'باد و گرداب‌های ساحلی جزیره را می‌چرخانند — از گردبادها فاصله بگیر!',
+    tone: 'danger',
+  },
+  blood_moon: {
+    title: 'ماه خونین طلوع کرد!',
+    detail: 'شکارچیان شب و سایه‌نقاب وحشی‌تر شده‌اند — کنار آتش بمان!',
+    tone: 'danger',
+  },
+  solar_flare: {
+    title: 'شعله آسمانی خورشید!',
+    detail: 'گوی‌های آتشین از آسمان فرود می‌آیند — جاخالی بده!',
+    tone: 'danger',
+  },
 };
 
 const LANDMARK_ACTION_LABELS: Record<StrangeLandmarkId, string> = {
@@ -128,10 +145,10 @@ const FIRE_UNLOCK_HINTS: Record<number, string> = {
   1: 'سطح ۲: موز کبابی در کمپ',
   2: 'سطح ۳: کمان صیاد + دفع شکارچی + سرعت بیشتر',
   3: 'سطح ۴: چکش توفان + ۱.۵ برابر تجربه',
-  4: 'سطح ۵: شعله ابدی + باز شدن ساخت قایق چوبی',
+  4: 'سطح ۵: شعله ابدی و گرمای برتر کمپ',
   5: 'سطح ۶: گرمای برتر کمپ و مقاومت سونامی',
-  6: 'سطح ۷: هاله طلایی و احیای سریع‌تر انرژی',
-  7: 'سطح ۸: شعله فیروزه‌ای و ۱.۶ برابر تجربه',
+  6: 'سطح ۷: هاله طلایی + باز شدن ساخت کشتی چوبی نجات',
+  7: 'سطح ۸: شعله فیروزه‌ای و ۱.۷۵ برابر تجربه',
   8: 'سطح ۹: نگهبان باستانی جزیره',
   9: 'سطح ۱۰: اوج شعله جاودان',
   10: 'شعله جاودان به حداکثر سطح ۱۰ رسید!',
@@ -292,6 +309,13 @@ export default function App() {
   const [outcome, setOutcome] = useState<GameOutcome>('playing');
   const [activeRun, setActiveRun] = useState<ActiveRunInfo | null>(null);
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
+  const [compass, setCompass] = useState<CompassSnapshot>(() =>
+    computeCompassSnapshot({
+      playerX: CONFIG.WORLD.SPAWN_X,
+      playerZ: CONFIG.WORLD.SPAWN_Z,
+      playerYaw: 0,
+    })
+  );
   const [flyingIcons, setFlyingIcons] = useState<FlyingIconAnim[]>([]);
   const [toastText, setToastText] = useState<string | null>(null);
   const [activeModal, setActiveModal] = useState<'wildlife' | 'workshop' | 'settings' | null>(null);
@@ -386,6 +410,9 @@ export default function App() {
           if (snapshot.gameOutcome !== 'playing') {
             setOutcome(snapshot.gameOutcome);
           }
+        },
+        onCompassUpdate: (nextCompass) => {
+          setCompass(nextCompass);
         },
         onResourceFly: (evt) => {
           triggerFlyIcon(evt);
@@ -670,6 +697,11 @@ export default function App() {
     survivalNotice = { text: 'در حال بررسی استخوان‌های باستانی...', tone: 'warm' };
   } else if (hud.activeAction === 'build' && hud.nearbyPad) {
     survivalNotice = { text: `در حال ساخت ${PAD_LABELS[hud.nearbyPad.id]}...`, tone: 'warm' };
+  } else if (hud.nearbyPad?.lockReasonFa) {
+    survivalNotice = {
+      text: hud.nearbyPad.lockReasonFa,
+      tone: 'warn',
+    };
   } else if (hud.nearbyPad && hud.nearbyPad.totalWood < hud.nearbyPad.cost) {
     survivalNotice = {
       text: `${PAD_LABELS[hud.nearbyPad.id]} · نیاز به ${toPersianDigits(hud.nearbyPad.cost)} چوب`,
@@ -810,18 +842,20 @@ export default function App() {
                     onClick={() => toggleModal('settings')}
                     aria-label="تنظیمات"
                     title="تنظیمات"
-                    className="btn-game btn-wood w-10 h-10 rounded-xl text-[#fff8eb] cursor-pointer flex items-center justify-center shrink-0"
+                    className="btn-game btn-wood w-11 h-11 rounded-2xl text-[#fff8eb] cursor-pointer flex items-center justify-center shrink-0"
                   >
-                    <SettingsGearSvg className="w-5 h-5" />
+                    <span className="btn-icon-chip w-7 h-7">
+                      <SettingsGearSvg className="w-4 h-4" />
+                    </span>
                   </button>
                   <button
                     type="button"
                     data-testid="toggle-mute-btn"
                     onClick={handleToggleMute}
                     aria-label={muted ? 'وصل صدا' : 'قطع صدا'}
-                    className="btn-game btn-wood w-10 h-10 rounded-xl text-[#fff8eb] cursor-pointer flex items-center justify-center shrink-0"
+                    className="btn-game btn-wood w-11 h-11 rounded-2xl text-[#fff8eb] cursor-pointer flex items-center justify-center shrink-0"
                   >
-                    <span className={!muted ? 'anim-sound-wave inline-flex' : 'inline-flex'}>
+                    <span className={`btn-icon-chip w-7 h-7 ${!muted ? 'anim-sound-wave' : ''}`}>
                       <VolumeIcon muted={muted} />
                     </span>
                   </button>
@@ -862,20 +896,22 @@ export default function App() {
               </div>
             </div>
 
-            <div className="pointer-events-auto self-center w-full max-w-[300px] flex flex-col gap-2.5">
+            <div className="pointer-events-auto self-center w-full max-w-[310px] flex flex-col gap-2.5">
               {savedRun && (
                 <button
                   type="button"
                   data-testid="resume-saved-btn"
                   onClick={handleResumeSavedRun}
-                  className="btn-game btn-emerald anim-btn-sheen w-full min-h-[52px] px-4 py-2.5 rounded-2xl text-white font-extrabold text-sm cursor-pointer flex items-center justify-between gap-2"
+                  className="btn-game btn-emerald anim-btn-sheen w-full min-h-[54px] px-4 py-2.5 rounded-2xl text-white font-extrabold text-sm cursor-pointer flex items-center justify-between gap-2"
                   style={{ textShadow: '0 1px 2px rgba(6, 78, 59, 0.7)' }}
                 >
-                  <span className="flex items-center gap-2 whitespace-nowrap">
-                    <PlayArrowIcon className="w-5 h-5 shrink-0 anim-play-nudge" />
+                  <span className="flex items-center gap-2.5 whitespace-nowrap">
+                    <span className="btn-icon-chip w-8 h-8">
+                      <PlayArrowIcon className="w-4 h-4 shrink-0 anim-play-nudge" />
+                    </span>
                     <span>ادامه بازی</span>
                   </span>
-                  <span className="text-[11px] font-black tabular-nums text-[#ecfdf5] whitespace-nowrap">
+                  <span className="text-[11px] font-black tabular-nums text-[#ecfdf5] bg-black/15 px-2 py-0.5 rounded-lg whitespace-nowrap">
                     روز {toPersianDigits(savedRun.dayCount)} · سطح {toPersianDigits(savedRun.playerLevel)}
                   </span>
                 </button>
@@ -885,10 +921,12 @@ export default function App() {
                 type="button"
                 data-start="true"
                 onClick={() => handleStartMode('normal', false)}
-                className="btn-game btn-primary-amber anim-btn-sheen w-full min-h-[56px] px-5 py-3 rounded-2xl text-white font-black text-lg cursor-pointer flex items-center justify-center gap-2.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                className="btn-game btn-primary-amber anim-btn-sheen w-full min-h-[58px] px-5 py-3 rounded-2xl text-white font-black text-lg cursor-pointer flex items-center justify-center gap-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
                 style={{ textShadow: '0 2px 0 rgba(145, 58, 5, 0.7)' }}
               >
-                <PlayArrowIcon className="w-6 h-6 shrink-0 anim-play-nudge" />
+                <span className="btn-icon-chip w-9 h-9 rounded-xl">
+                  <PlayArrowIcon className="w-5 h-5 shrink-0 anim-play-nudge" />
+                </span>
                 <span className="whitespace-nowrap">
                   {savedRun ? 'بازی جدید' : 'شروع بازی'}
                 </span>
@@ -897,11 +935,13 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => handleStartMode('normal', true)}
-                className="btn-game btn-wood w-full min-h-[44px] px-4 py-2 rounded-xl text-[#fff8eb] font-bold text-xs cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap"
+                className="btn-game btn-wood w-full min-h-[46px] px-4 py-2 rounded-2xl text-[#fff8eb] font-bold text-xs cursor-pointer flex items-center justify-center gap-2 whitespace-nowrap"
                 style={{ textShadow: '0 1px 0 rgba(88, 38, 9, 0.7)' }}
                 title="ساخت جزیره تصادفی جدید"
               >
-                <RefreshMiniIcon className="w-4 h-4 shrink-0 text-[#ffe066] anim-compass-wiggle" />
+                <span className="btn-icon-chip w-6 h-6">
+                  <RefreshMiniIcon className="w-3.5 h-3.5 shrink-0 text-[#ffe066] anim-compass-wiggle" />
+                </span>
                 <span>جزیره جدید</span>
               </button>
             </div>
@@ -925,7 +965,7 @@ export default function App() {
                 data-testid="toggle-mute-btn"
                 onClick={handleToggleMute}
                 aria-label={muted ? 'وصل صدا' : 'قطع صدا'}
-                className="pointer-events-auto btn-game btn-wood w-10 h-10 rounded-xl text-[#fff8eb] cursor-pointer flex items-center justify-center shrink-0"
+                className="pointer-events-auto btn-game btn-wood w-10 h-10 rounded-2xl text-[#fff8eb] cursor-pointer flex items-center justify-center shrink-0"
               >
                 <span className={!muted ? 'anim-sound-wave inline-flex' : 'inline-flex'}>
                   <VolumeIcon muted={muted} />
@@ -942,17 +982,19 @@ export default function App() {
                 type="button"
                 data-testid="skip-cutscene-btn"
                 onClick={handleSkipCutscene}
-                className="pointer-events-auto btn-game btn-primary-amber anim-btn-sheen min-h-[44px] px-5 py-2.5 rounded-xl text-white text-xs sm:text-sm font-extrabold cursor-pointer flex items-center gap-2 whitespace-nowrap"
+                className="pointer-events-auto btn-game btn-primary-amber anim-btn-sheen min-h-[46px] px-5 py-2.5 rounded-2xl text-white text-xs sm:text-sm font-extrabold cursor-pointer flex items-center gap-2 whitespace-nowrap"
                 style={{ textShadow: '0 1px 1px rgba(145, 58, 5, 0.7)' }}
               >
                 <span>ورود فوری به جزیره</span>
-                <SkipChevronsSvg className="w-4 h-4 anim-skip-glide" />
+                <span className="btn-icon-chip w-6 h-6">
+                  <SkipChevronsSvg className="w-3.5 h-3.5 anim-skip-glide" />
+                </span>
               </button>
             </div>
           </div>
         )}
 
-        {/* 3D Ending Boat Launch & Rowing Cutscene Overlay */}
+        {/* 3D Ending Ship Launch & Rowing Cutscene Overlay */}
         {screen === 'ending_cutscene' && (
           <div
             data-testid="ending-cutscene-overlay"
@@ -961,7 +1003,7 @@ export default function App() {
             <div className="flex items-center justify-between gap-3">
               <div className="hud-glass-dark px-3.5 py-1.5 rounded-xl text-xs font-bold text-[#bdeeff] flex items-center gap-2">
                 <BoatMiniSvg className="anim-boat-rock" />
-                <span className="whitespace-nowrap">به سوی خانه · قایق به آب انداخته شد</span>
+                <span className="whitespace-nowrap">به سوی خانه · کشتی نجات به آب انداخته شد</span>
               </div>
 
               <button
@@ -969,7 +1011,7 @@ export default function App() {
                 data-testid="toggle-mute-btn"
                 onClick={handleToggleMute}
                 aria-label={muted ? 'وصل صدا' : 'قطع صدا'}
-                className="pointer-events-auto btn-game btn-wood w-10 h-10 rounded-xl text-[#fff8eb] cursor-pointer flex items-center justify-center shrink-0"
+                className="pointer-events-auto btn-game btn-wood w-10 h-10 rounded-2xl text-[#fff8eb] cursor-pointer flex items-center justify-center shrink-0"
               >
                 <span className={!muted ? 'anim-sound-wave inline-flex' : 'inline-flex'}>
                   <VolumeIcon muted={muted} />
@@ -979,18 +1021,20 @@ export default function App() {
 
             <div className="flex flex-col items-center gap-3 pb-3">
               <p className="hud-glass-dark max-w-[460px] px-4 py-3 rounded-2xl text-center text-xs sm:text-sm font-semibold leading-relaxed text-[#f8fafc] text-balance">
-                قایق چوبی آماده شد! بازمانده قایق را به آب می‌اندازد و با پاروزدن میان موج‌ها جزیره را به سوی خانه ترک می‌کند.
+                کشتی چوبی نجات آماده شد! بازمانده کشتی را به آب می‌اندازد و با عبور از موج‌ها جزیره را به سوی خانه ترک می‌کند.
               </p>
 
               <button
                 type="button"
                 data-testid="skip-ending-btn"
                 onClick={handleSkipCutscene}
-                className="pointer-events-auto btn-game btn-primary-amber anim-btn-sheen min-h-[44px] px-5 py-2.5 rounded-xl text-white text-xs sm:text-sm font-extrabold cursor-pointer flex items-center gap-2 whitespace-nowrap"
+                className="pointer-events-auto btn-game btn-primary-amber anim-btn-sheen min-h-[46px] px-5 py-2.5 rounded-2xl text-white text-xs sm:text-sm font-extrabold cursor-pointer flex items-center gap-2 whitespace-nowrap"
                 style={{ textShadow: '0 1px 1px rgba(145, 58, 5, 0.7)' }}
               >
                 <span>نمایش نتیجه پیروزی</span>
-                <SkipChevronsSvg className="w-4 h-4 anim-skip-glide" />
+                <span className="btn-icon-chip w-6 h-6">
+                  <SkipChevronsSvg className="w-3.5 h-3.5 anim-skip-glide" />
+                </span>
               </button>
             </div>
           </div>
@@ -1053,16 +1097,18 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Compact Animated Toolbar: Workshop, Wildlife, Mute, Menu */}
-                <div className="flex items-center gap-1 sm:gap-1.5">
+                {/* Compact Animated Toolbar: Workshop, Wildlife, Settings, Mute, Menu */}
+                <div className="flex items-center gap-1.5">
                   <button
                     type="button"
                     data-testid="open-workshop-btn"
                     onClick={() => toggleModal('workshop')}
-                    className="pointer-events-auto btn-game btn-wood min-h-[38px] px-2.5 py-1.5 rounded-xl text-[#fff8eb] text-[10.5px] font-extrabold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0"
+                    className="pointer-events-auto btn-game btn-wood min-h-[40px] pl-3 pr-2 py-1.5 rounded-2xl text-[#fff8eb] text-[11px] font-extrabold cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0"
                     style={{ textShadow: '0 1px 0 rgba(88, 38, 9, 0.7)' }}
                   >
-                    <FlameMiniSvg className="w-3.5 h-3.5 shrink-0 anim-flame-dance" />
+                    <span className="btn-icon-chip w-6 h-6">
+                      <FlameMiniSvg className="w-3.5 h-3.5 shrink-0 anim-flame-dance" />
+                    </span>
                     <span>کارگاه</span>
                   </button>
 
@@ -1070,10 +1116,12 @@ export default function App() {
                     type="button"
                     data-testid="open-wildlife-btn"
                     onClick={() => toggleModal('wildlife')}
-                    className="pointer-events-auto btn-game btn-wood min-h-[38px] px-2.5 py-1.5 rounded-xl text-[#fff8eb] text-[10.5px] font-extrabold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0"
+                    className="pointer-events-auto btn-game btn-wood min-h-[40px] pl-3 pr-2 py-1.5 rounded-2xl text-[#fff8eb] text-[11px] font-extrabold cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0"
                     style={{ textShadow: '0 1px 0 rgba(88, 38, 9, 0.7)' }}
                   >
-                    <PawMiniSvg className="w-3.5 h-3.5 shrink-0 anim-paw-step" />
+                    <span className="btn-icon-chip w-6 h-6">
+                      <PawMiniSvg className="w-3.5 h-3.5 shrink-0 anim-paw-step" />
+                    </span>
                     <span className="tabular-nums">
                       {toPersianDigits(hud.discoveredAnimals.length)}/{toPersianDigits(ANIMAL_SPECIES.length)}
                     </span>
@@ -1085,7 +1133,7 @@ export default function App() {
                     onClick={() => toggleModal('settings')}
                     aria-label="تنظیمات"
                     title="تنظیمات"
-                    className="pointer-events-auto btn-game btn-wood min-h-[38px] w-9 rounded-xl text-[#fff8eb] cursor-pointer flex items-center justify-center shrink-0"
+                    className="pointer-events-auto btn-game btn-wood min-h-[40px] w-10 rounded-2xl text-[#fff8eb] cursor-pointer flex items-center justify-center shrink-0"
                   >
                     <SettingsGearSvg className="w-4 h-4" />
                   </button>
@@ -1096,7 +1144,7 @@ export default function App() {
                     onClick={handleToggleMute}
                     aria-label={muted ? 'وصل صدا' : 'قطع صدا'}
                     title={muted ? 'وصل صدا' : 'قطع صدا'}
-                    className="pointer-events-auto btn-game btn-wood min-h-[38px] w-9 rounded-xl text-[#fff8eb] cursor-pointer flex items-center justify-center shrink-0"
+                    className="pointer-events-auto btn-game btn-wood min-h-[40px] w-10 rounded-2xl text-[#fff8eb] cursor-pointer flex items-center justify-center shrink-0"
                   >
                     <span className={!muted ? 'anim-sound-wave inline-flex' : 'inline-flex'}>
                       <VolumeIcon muted={muted} />
@@ -1108,7 +1156,7 @@ export default function App() {
                     onClick={handleReturnToMenu}
                     aria-label="منوی اصلی"
                     title="منوی اصلی"
-                    className="pointer-events-auto btn-game btn-wood min-h-[38px] px-2.5 py-1.5 rounded-xl text-[#fff8eb] text-[10.5px] font-extrabold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0"
+                    className="pointer-events-auto btn-game btn-wood min-h-[40px] px-3 py-1.5 rounded-2xl text-[#fff8eb] text-[11px] font-extrabold cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0"
                     style={{ textShadow: '0 1px 0 rgba(88, 38, 9, 0.7)' }}
                   >
                     <HomeMiniSvg />
@@ -1117,9 +1165,10 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Row 2: Unified Resource Ribbon + Crisp Unboxed Status Metadata */}
-              <div className="flex flex-col items-start gap-1" data-testid="hud-top-right">
-                <div className="hud-glass-warm rounded-xl px-2.5 py-1 flex items-center gap-2.5 flex-wrap max-w-full">
+              {/* Row 2: Unified Resource Ribbon + Crisp Status Strip + Live Brass Compass */}
+              <div className="flex items-start justify-between gap-2 w-full">
+                <div className="flex flex-col items-start gap-1 min-w-0" data-testid="hud-top-right">
+                  <div className="hud-glass-warm rounded-xl px-2.5 py-1 flex items-center gap-2.5 flex-wrap max-w-full">
                   <HudResourceItem
                     ref={(el) => {
                       counterRefs.current.coin = el;
@@ -1213,10 +1262,10 @@ export default function App() {
                   />
                 </div>
 
-                {/* Unboxed Status Metadata Strip (Zero-Pill Rule) */}
+                {/* Dark Contrast Status Metadata Strip */}
                 <div
-                  className="px-1.5 flex items-center gap-x-2 gap-y-0.5 flex-wrap text-[10.5px] font-bold text-[#fffdf5]"
-                  style={{ textShadow: '0 1px 4px rgba(5, 28, 52, 0.85)' }}
+                  className="px-2.5 py-0.5 rounded-xl bg-[#0d2438]/70 border border-white/15 flex items-center gap-x-2 gap-y-0.5 flex-wrap text-[10.5px] font-bold text-[#fffdf5]"
+                  style={{ textShadow: '0 1px 2px rgba(4, 18, 34, 0.85)' }}
                 >
                   <span className="inline-flex items-center gap-1 whitespace-nowrap" data-testid="hud-day-weather">
                     <PhaseWeatherIcon phase={hud.phase} weather={hud.weather} />
@@ -1313,9 +1362,9 @@ export default function App() {
                   {hud.buildings.boat && (
                     <span className="text-[#bae6fd] whitespace-nowrap" data-testid="hud-boat-badge">
                       ·{' '}
-                      {hud.playerLevel >= CONFIG.SURVIVAL.VICTORY_MIN_LEVEL
-                        ? 'قایق آماده بازگشت'
-                        : `قایق (سطح ${toPersianDigits(CONFIG.SURVIVAL.VICTORY_MIN_LEVEL)})`}
+                      {hud.canVictoryVoyage
+                        ? 'کشتی نجات آماده بازگشت'
+                        : `کشتی نجات (سطح ${toPersianDigits(CONFIG.SURVIVAL.VICTORY_MIN_LEVEL)})`}
                     </span>
                   )}
 
@@ -1349,6 +1398,18 @@ export default function App() {
                     </span>
                   )}
                 </div>
+                </div>
+
+                {!activeModal && (
+                  <div className="shrink-0">
+                    <SurvivalCompass
+                      compass={compass}
+                      onCyclePin={() => {
+                        controllerRef.current?.cycleCompassPin();
+                      }}
+                    />
+                  </div>
+                )}
               </div>
 
               {/* Event / Disaster Challenge / Notice Stack (in natural flow -> NEVER overlaps header!) */}
@@ -1460,11 +1521,11 @@ export default function App() {
                             );
                           }
                         }}
-                        className={`btn-game px-2 py-1 rounded-xl flex flex-col gap-0.5 text-[10px] font-extrabold cursor-pointer whitespace-nowrap ${
+                        className={`btn-game px-2.5 py-1.5 rounded-xl flex flex-col gap-0.5 text-[10.5px] font-extrabold cursor-pointer whitespace-nowrap ${
                           active
                             ? 'btn-primary-amber text-white'
                             : unlocked
-                              ? 'bg-[#fff9e8] text-[#4b3010] hover:bg-[#ffefc9]'
+                              ? 'btn-parchment text-[#4b3010]'
                               : 'bg-[#ead9bc]/75 text-[#8b6f47]'
                         }`}
                       >
@@ -1480,11 +1541,11 @@ export default function App() {
                           </span>
                           <span className="hidden sm:inline">{spec.nameFa}</span>
                           <span
-                            className={`text-[9px] tabular-nums px-1 rounded-md ${
+                            className={`text-[9px] tabular-nums px-1.5 py-0.5 rounded-md ${
                               active
                                 ? 'bg-white/25 text-white'
                                 : unlocked
-                                  ? 'bg-[#f1dfba] text-[#6d4515]'
+                                  ? 'bg-[#e8cf9d]/85 text-[#5e3b10]'
                                   : 'bg-[#dfd0b0] text-[#7c613c]'
                             }`}
                           >
@@ -1519,7 +1580,7 @@ export default function App() {
                           data-testid={`upgrade-weapon-${spec.id}`}
                           onClick={() => handleUpgradeWeapon(spec.id)}
                           title={`ارتقای ${spec.nameFa} (${toPersianDigits(CONFIG.SURVIVAL.WEAPON_UPGRADE_WOOD_COST)} چوب)`}
-                          className="btn-game btn-emerald anim-upgrade-bounce w-6 h-6 rounded-lg text-white text-xs font-black flex items-center justify-center cursor-pointer"
+                          className="btn-game btn-emerald anim-upgrade-bounce w-7 h-7 rounded-xl text-white text-xs font-black flex items-center justify-center cursor-pointer"
                         >
                           +
                         </button>
@@ -1551,9 +1612,9 @@ export default function App() {
               </div>
             </div>
 
-            {/* Bottom-Right (above Virtual Joystick): Contextual Survival Actions with Bespoke Animations */}
+            {/* Bottom-Right (above Virtual Joystick): Compact Contextual Survival Actions */}
             <div
-              className="absolute bottom-[198px] sm:bottom-[220px] right-2.5 sm:right-3 flex flex-col items-start gap-1.5 max-w-[240px] sm:max-w-[310px]"
+              className="absolute bottom-[164px] sm:bottom-[178px] right-2 sm:right-2.5 flex flex-col items-start gap-1 max-w-[205px] sm:max-w-[240px]"
               data-testid="hud-bottom-right"
             >
               {hud.canVictoryVoyage && (
@@ -1561,11 +1622,13 @@ export default function App() {
                   type="button"
                   data-testid="victory-voyage-btn"
                   onClick={handleVictoryVoyage}
-                  className="pointer-events-auto btn-game btn-primary-amber anim-btn-sheen min-h-[44px] px-3.5 py-2 rounded-xl text-white text-xs font-extrabold cursor-pointer flex items-center gap-2 whitespace-nowrap"
+                  className="pointer-events-auto btn-game btn-compact btn-primary-amber anim-btn-sheen min-h-[32px] px-2.5 py-1 rounded-xl text-white text-[10.5px] font-extrabold cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
                   style={{ textShadow: '0 1px 1px rgba(145, 58, 5, 0.7)' }}
                 >
-                  <BoatMiniSvg className="w-4 h-4 shrink-0 anim-boat-rock" />
-                  <span>سفر پیروزمندانه به خانه</span>
+                  <span className="btn-icon-chip w-[18px] h-[18px]">
+                    <BoatMiniSvg className="w-3 h-3 shrink-0 anim-boat-rock" />
+                  </span>
+                  <span>سفر پیروزمندانه با کشتی نجات</span>
                 </button>
               )}
 
@@ -1574,10 +1637,10 @@ export default function App() {
                   type="button"
                   data-testid="eat-food-btn"
                   onClick={handleEatFood}
-                  className="pointer-events-auto btn-game btn-primary-amber min-h-[42px] px-3 py-1.5 rounded-xl text-white text-[11px] font-extrabold cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
+                  className="pointer-events-auto btn-game btn-compact btn-primary-amber min-h-[30px] px-2.5 py-1 rounded-xl text-white text-[10px] font-extrabold cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
                   style={{ textShadow: '0 1px 0 rgba(145, 58, 5, 0.7)' }}
                 >
-                  <span className="anim-steam-wisp inline-flex shrink-0">
+                  <span className="btn-icon-chip w-[18px] h-[18px] anim-steam-wisp">
                     {hud.bestFoodKind === 'cookedMeat' && <CookedMeatSvg />}
                     {hud.bestFoodKind === 'roastedBanana' && <RoastedBananaSvg />}
                     {hud.bestFoodKind === 'cookedFish' && <CookedFishSvg />}
@@ -1604,13 +1667,13 @@ export default function App() {
                   data-testid="craft-spear-btn"
                   disabled={!hud.canCraftSpear}
                   onClick={handleCraftSpear}
-                  className={`pointer-events-auto btn-game min-h-[42px] px-3 py-1.5 rounded-xl text-[11px] font-extrabold flex items-center gap-1.5 whitespace-nowrap ${
+                  className={`pointer-events-auto btn-game btn-compact min-h-[30px] px-2.5 py-1 rounded-xl text-[10px] font-extrabold flex items-center gap-1.5 whitespace-nowrap ${
                     hud.canCraftSpear
                       ? 'btn-primary-amber text-white cursor-pointer'
-                      : 'hud-glass-warm text-[#7a5a32] opacity-80 cursor-not-allowed'
+                      : 'btn-parchment text-[#7a5a32] opacity-80 cursor-not-allowed'
                   }`}
                 >
-                  <span className={hud.canCraftSpear ? 'anim-spear-jab inline-flex' : 'inline-flex'}>
+                  <span className={`btn-icon-chip w-[18px] h-[18px] ${hud.canCraftSpear ? 'anim-spear-jab' : ''}`}>
                     <SpearMiniSvg fire={false} />
                   </span>
                   <span>
@@ -1624,7 +1687,7 @@ export default function App() {
                   type="button"
                   data-testid="quick-interact-btn"
                   onClick={handleInteract}
-                  className={`pointer-events-auto btn-game min-h-[44px] px-3.5 py-2 rounded-xl text-white text-[11.5px] font-extrabold cursor-pointer flex items-center gap-2 whitespace-nowrap ${
+                  className={`pointer-events-auto btn-game btn-compact min-h-[32px] px-2.5 py-1 rounded-xl text-white text-[10.5px] font-extrabold cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
                     quickIsCombat
                       ? 'btn-crimson'
                       : quickIsSecretOrMystery
@@ -1634,15 +1697,15 @@ export default function App() {
                   style={{ textShadow: '0 1px 1px rgba(40, 12, 12, 0.55)' }}
                 >
                   {quickIsCombat ? (
-                    <span className="anim-attack-pulse inline-flex shrink-0">
+                    <span className="btn-icon-chip w-[18px] h-[18px] anim-attack-pulse">
                       <WeaponMiniSvg id={hud.equippedWeapon} fireSpear={hud.hasFireSpear} />
                     </span>
                   ) : quickIsSecretOrMystery ? (
-                    <span className="anim-chest-wiggle inline-flex shrink-0">
+                    <span className="btn-icon-chip w-[18px] h-[18px] anim-chest-wiggle">
                       <SecretChestMiniSvg />
                     </span>
                   ) : (
-                    <span className="anim-star-twinkle inline-flex shrink-0">
+                    <span className="btn-icon-chip w-[18px] h-[18px] anim-star-twinkle">
                       <SparkMiniSvg />
                     </span>
                   )}
@@ -1655,9 +1718,9 @@ export default function App() {
                   type="button"
                   data-testid="use-antidote-btn"
                   onClick={handleUseAntidote}
-                  className="pointer-events-auto btn-game btn-emerald min-h-[42px] px-3 py-1.5 rounded-xl text-white text-[11px] font-extrabold cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
+                  className="pointer-events-auto btn-game btn-compact btn-emerald min-h-[30px] px-2.5 py-1 rounded-xl text-white text-[10px] font-extrabold cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
                 >
-                  <span className="w-2.5 h-2.5 rounded-full bg-[#bbf7d0] anim-potion-pulse shrink-0" />
+                  <span className="w-2 h-2 rounded-full bg-[#bbf7d0] anim-potion-pulse shrink-0" />
                   <span>استفاده از پادزهر ({toPersianDigits(hud.antidotes)})</span>
                 </button>
               )}
@@ -1668,15 +1731,17 @@ export default function App() {
                   data-testid="light-fire-btn"
                   disabled={!hud.canIgniteFire}
                   onClick={handleLightFire}
-                  className={`pointer-events-auto btn-game min-h-[44px] px-3.5 py-2 rounded-xl text-[11.5px] font-extrabold flex items-center gap-1.5 whitespace-nowrap ${
+                  className={`pointer-events-auto btn-game btn-compact min-h-[30px] px-2.5 py-1 rounded-xl text-[10px] font-extrabold flex items-center gap-1.5 whitespace-nowrap ${
                     hud.canIgniteFire
                       ? 'btn-primary-amber anim-btn-sheen text-white cursor-pointer'
-                      : 'hud-glass-warm text-[#7a5a32] opacity-85 cursor-not-allowed'
+                      : 'btn-parchment text-[#7a5a32] opacity-85 cursor-not-allowed'
                   }`}
                 >
-                  <FlameMiniSvg className="w-4 h-4 shrink-0 anim-flame-dance" />
+                  <span className="btn-icon-chip w-[18px] h-[18px]">
+                    <FlameMiniSvg className="w-3 h-3 shrink-0 anim-flame-dance" />
+                  </span>
                   <span>
-                    روشن کردن آتش کمپ ({toPersianDigits(CONFIG.SURVIVAL.FIRE_IGNITE_WOOD_COST)} چوب)
+                    روشن کردن آتش ({toPersianDigits(CONFIG.SURVIVAL.FIRE_IGNITE_WOOD_COST)} چوب)
                   </span>
                 </button>
               )}
@@ -1687,15 +1752,17 @@ export default function App() {
                   data-testid="stoke-fire-btn"
                   disabled={!hud.canStokeFire}
                   onClick={handleStokeFire}
-                  className={`pointer-events-auto btn-game min-h-[42px] px-3 py-1.5 rounded-xl text-[11px] font-extrabold flex items-center gap-1.5 whitespace-nowrap ${
+                  className={`pointer-events-auto btn-game btn-compact min-h-[30px] px-2.5 py-1 rounded-xl text-[10px] font-extrabold flex items-center gap-1.5 whitespace-nowrap ${
                     hud.canStokeFire
                       ? 'btn-primary-amber text-white cursor-pointer'
-                      : 'hud-glass-warm text-[#7a5a32] opacity-85 cursor-not-allowed'
+                      : 'btn-parchment text-[#7a5a32] opacity-85 cursor-not-allowed'
                   }`}
                 >
-                  <FlameMiniSvg className="w-3.5 h-3.5 shrink-0 anim-flame-dance" />
+                  <span className="btn-icon-chip w-[18px] h-[18px]">
+                    <FlameMiniSvg className="w-3 h-3 shrink-0 anim-flame-dance" />
+                  </span>
                   <span>
-                    چوب در آتش (سطح {toPersianDigits(hud.fireLevel + 1)} ·{' '}
+                    چوب در آتش (س{toPersianDigits(hud.fireLevel + 1)} ·{' '}
                     {toPersianDigits(CONFIG.SURVIVAL.FIRE_FUEL_WOOD_COST)} چوب)
                   </span>
                 </button>
@@ -1708,13 +1775,15 @@ export default function App() {
                     data-testid="landmark-power-btn"
                     disabled={hud.nearbyLandmark.cooldown > 0}
                     onClick={() => handleTriggerLandmark(hud.nearbyLandmark!.id)}
-                    className={`pointer-events-auto btn-game min-h-[42px] px-3 py-1.5 rounded-xl text-[11px] font-extrabold flex items-center gap-1.5 whitespace-nowrap ${
+                    className={`pointer-events-auto btn-game btn-compact min-h-[30px] px-2.5 py-1 rounded-xl text-[10px] font-extrabold flex items-center gap-1.5 whitespace-nowrap ${
                       hud.nearbyLandmark.cooldown <= 0
                         ? 'btn-ocean text-white cursor-pointer'
-                        : 'hud-glass-warm text-[#7a5a32] opacity-85 cursor-not-allowed'
+                        : 'btn-parchment text-[#7a5a32] opacity-85 cursor-not-allowed'
                     }`}
                   >
-                    <SparkMiniSvg className="w-3.5 h-3.5 shrink-0 anim-star-twinkle" />
+                    <span className="btn-icon-chip w-[18px] h-[18px]">
+                      <SparkMiniSvg className="w-3 h-3 shrink-0 anim-star-twinkle" />
+                    </span>
                     <span>
                       {hud.nearbyLandmark.cooldown <= 0
                         ? LANDMARK_ACTION_LABELS[hud.nearbyLandmark.id]
@@ -1727,13 +1796,15 @@ export default function App() {
                     data-testid="landmark-special-btn"
                     disabled={hud.nearbyLandmark.specialCooldown > 0}
                     onClick={() => handleTriggerLandmarkSpecial(hud.nearbyLandmark!.id)}
-                    className={`pointer-events-auto btn-game min-h-[40px] px-3 py-1.5 rounded-xl text-[10.5px] font-extrabold flex items-center gap-1.5 whitespace-nowrap ${
+                    className={`pointer-events-auto btn-game btn-compact min-h-[28px] px-2.5 py-1 rounded-xl text-[9.5px] font-extrabold flex items-center gap-1.5 whitespace-nowrap ${
                       hud.nearbyLandmark.specialCooldown <= 0
                         ? 'btn-wood text-[#fff8eb] cursor-pointer'
-                        : 'hud-glass-warm text-[#7a5a32] opacity-85 cursor-not-allowed'
+                        : 'btn-parchment text-[#7a5a32] opacity-85 cursor-not-allowed'
                     }`}
                   >
-                    <CompassMiniSvg className="w-3.5 h-3.5 shrink-0 anim-compass-wiggle" />
+                    <span className="btn-icon-chip w-[18px] h-[18px]">
+                      <CompassMiniSvg className="w-3 h-3 shrink-0 anim-compass-wiggle" />
+                    </span>
                     <span>
                       {hud.nearbyLandmark.specialCooldown <= 0
                         ? LANDMARK_SPECIAL_LABELS[hud.nearbyLandmark.id]
@@ -1776,7 +1847,7 @@ export default function App() {
                     soundEngine.playModalClose();
                     setActiveModal(null);
                   }}
-                  className="btn-game btn-wood min-h-[38px] px-3.5 py-1.5 rounded-xl text-[#fff8eb] text-xs font-extrabold cursor-pointer"
+                  className="btn-game btn-wood min-h-[40px] px-4 py-1.5 rounded-2xl text-[#fff8eb] text-xs font-extrabold cursor-pointer"
                 >
                   بستن
                 </button>
@@ -1803,7 +1874,7 @@ export default function App() {
                       type="button"
                       data-testid={`craft-${recipe.id}`}
                       onClick={() => handleCraftWorkshop(recipe.id)}
-                      className="btn-game btn-primary-amber shrink-0 min-h-[38px] px-3.5 py-1.5 rounded-xl text-white text-[11px] font-extrabold cursor-pointer whitespace-nowrap"
+                      className="btn-game btn-primary-amber shrink-0 min-h-[40px] px-4 py-1.5 rounded-2xl text-white text-[11px] font-extrabold cursor-pointer whitespace-nowrap"
                     >
                       ساخت
                     </button>
@@ -1843,7 +1914,7 @@ export default function App() {
                     soundEngine.playModalClose();
                     setActiveModal(null);
                   }}
-                  className="btn-game btn-wood min-h-[38px] px-3.5 py-1.5 rounded-xl text-[#fff8eb] text-xs font-extrabold cursor-pointer"
+                  className="btn-game btn-wood min-h-[40px] px-4 py-1.5 rounded-2xl text-[#fff8eb] text-xs font-extrabold cursor-pointer"
                 >
                   بستن
                 </button>
@@ -1858,10 +1929,10 @@ export default function App() {
                       soundEngine.playClick();
                       setWildlifeFilter(cat);
                     }}
-                    className={`btn-game px-2.5 py-1.5 rounded-xl text-[10.5px] font-extrabold cursor-pointer whitespace-nowrap ${
+                    className={`btn-game min-h-[38px] px-3 py-1.5 rounded-2xl text-[10.5px] font-extrabold cursor-pointer whitespace-nowrap ${
                       wildlifeFilter === cat
                         ? 'btn-primary-amber text-white'
-                        : 'bg-[#f5e7ca] text-[#5e4018]'
+                        : 'btn-parchment text-[#5e4018]'
                     }`}
                   >
                     {CATEGORY_LABELS[cat]}
@@ -1936,7 +2007,7 @@ export default function App() {
                 </h2>
                 <p className="mt-1 text-xs font-semibold text-[#6e4e24] leading-relaxed text-balance">
                   {outcome === 'victory'
-                    ? 'با قایق دست‌ساز خود پیروزمندانه به خانه بازگشتی!'
+                    ? 'با کشتی چوبی نجات خود پیروزمندانه به خانه بازگشتی!'
                     : 'در نبرد با بلایای جزیره، تله‌های پنهان و شکارچیان انرژی‌ات پایان یافت. دوباره تلاش کن!'}
                 </p>
               </div>
@@ -1999,10 +2070,12 @@ export default function App() {
                   data-start="true"
                   data-testid="restart-game-btn"
                   onClick={() => handleStartMode(activeRun?.mode ?? 'normal', false)}
-                  className="btn-game btn-primary-amber anim-btn-sheen w-full min-h-[46px] py-2.5 rounded-2xl text-white font-extrabold text-sm cursor-pointer flex items-center justify-center gap-2"
+                  className="btn-game btn-primary-amber anim-btn-sheen w-full min-h-[48px] py-2.5 rounded-2xl text-white font-extrabold text-sm cursor-pointer flex items-center justify-center gap-2"
                   style={{ textShadow: '0 1px 0 rgba(145, 58, 5, 0.7)' }}
                 >
-                  <RefreshMiniIcon className="w-4 h-4 anim-compass-wiggle" />
+                  <span className="btn-icon-chip w-6 h-6">
+                    <RefreshMiniIcon className="w-3.5 h-3.5 anim-compass-wiggle" />
+                  </span>
                   <span>بازی دوباره</span>
                 </button>
                 <div className="flex items-center gap-2">
@@ -2010,7 +2083,7 @@ export default function App() {
                     type="button"
                     data-testid="new-island-btn"
                     onClick={() => handleStartMode('normal', true)}
-                    className="btn-game btn-wood flex-1 min-h-[42px] py-2 rounded-xl text-[#fff8eb] font-bold text-xs cursor-pointer flex items-center justify-center gap-1.5"
+                    className="btn-game btn-wood flex-1 min-h-[44px] py-2 rounded-2xl text-[#fff8eb] font-bold text-xs cursor-pointer flex items-center justify-center gap-1.5"
                   >
                     <CompassMiniSvg className="w-3.5 h-3.5 anim-compass-wiggle" />
                     <span>جزیره جدید</span>
@@ -2019,7 +2092,7 @@ export default function App() {
                     type="button"
                     data-testid="gameover-menu-btn"
                     onClick={handleReturnToMenu}
-                    className="btn-game btn-wood flex-1 min-h-[42px] py-2 rounded-xl text-[#fff8eb] font-bold text-xs cursor-pointer flex items-center justify-center gap-1.5"
+                    className="btn-game btn-wood flex-1 min-h-[44px] py-2 rounded-2xl text-[#fff8eb] font-bold text-xs cursor-pointer flex items-center justify-center gap-1.5"
                   >
                     <HomeMiniSvg />
                     <span>منوی اصلی</span>
@@ -2058,7 +2131,7 @@ export default function App() {
                     soundEngine.playModalClose();
                     setActiveModal(null);
                   }}
-                  className="btn-game btn-wood min-h-[36px] px-3.5 py-1.5 rounded-xl text-[#fff8eb] text-xs font-extrabold cursor-pointer"
+                  className="btn-game btn-wood min-h-[40px] px-4 py-1.5 rounded-2xl text-[#fff8eb] text-xs font-extrabold cursor-pointer"
                 >
                   بستن
                 </button>
@@ -2089,10 +2162,10 @@ export default function App() {
                         type="button"
                         data-testid={`difficulty-${opt.id}`}
                         onClick={() => handleChangeDifficulty(opt.id)}
-                        className={`btn-game rounded-xl py-2 px-2 flex flex-col items-center justify-center gap-0.5 cursor-pointer border ${
+                        className={`btn-game rounded-2xl py-2 px-2 flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
                           selected
-                            ? 'btn-primary-amber text-white border-[#d97706]'
-                            : 'bg-[#f6ead0] text-[#5e4018] border-[#dfc697]'
+                            ? 'btn-primary-amber text-white'
+                            : 'btn-parchment text-[#5e4018]'
                         }`}
                       >
                         <span className="text-xs font-black">{opt.label}</span>
@@ -2114,8 +2187,8 @@ export default function App() {
                 <button
                   type="button"
                   onClick={handleToggleMute}
-                  className={`btn-game min-h-[36px] px-3.5 py-1.5 rounded-xl text-xs font-extrabold cursor-pointer flex items-center gap-1.5 ${
-                    muted ? 'bg-[#e7d6b5] text-[#5e4018]' : 'btn-emerald text-white'
+                  className={`btn-game min-h-[40px] px-4 py-1.5 rounded-2xl text-xs font-extrabold cursor-pointer flex items-center gap-1.5 ${
+                    muted ? 'btn-parchment text-[#5e4018]' : 'btn-emerald text-white'
                   }`}
                 >
                   <VolumeIcon muted={muted} />
@@ -2314,9 +2387,31 @@ function BerrySvg() {
 
 function SpearMiniSvg({ fire }: { fire: boolean }) {
   return (
-    <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 shrink-0" aria-hidden="true">
-      <path d="M4 20 L16 8" stroke="#b06a2e" strokeWidth="2.5" strokeLinecap="round" />
-      <path d="M14 6 L20 4 L18 10 Z" fill={fire ? '#ff5a1f' : '#cad6e0'} />
+    <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" aria-hidden="true">
+      <defs>
+        <linearGradient id={fire ? 'spearFireTip' : 'spearSteelTip'} x1="0%" y1="100%" x2="100%" y2="0%">
+          <stop offset="0%" stopColor={fire ? '#ff5400' : '#94a3b8'} />
+          <stop offset="60%" stopColor={fire ? '#ff9e00' : '#e2e8f0'} />
+          <stop offset="100%" stopColor={fire ? '#fff3b0' : '#ffffff'} />
+        </linearGradient>
+      </defs>
+      {/* Hardwood shaft & grip */}
+      <path d="M3.5 20.5 L15 9" stroke="#8b4d1d" strokeWidth="2.5" strokeLinecap="round" />
+      <path d="M6.5 17.5 L9.5 14.5" stroke="#45210a" strokeWidth="3.1" strokeLinecap="round" />
+      {/* Brass butt cap & feather tassel */}
+      <circle cx="3.3" cy="20.7" r="1.4" fill="#f5c451" />
+      <path d="M12.5 11.5 L10.2 15.2 L12.8 14 Z" fill={fire ? '#ff6d00' : '#14b8a6'} />
+      <path d="M13.6 10.4 L17 12.6 L14.8 13 Z" fill={fire ? '#ffd166' : '#f43f5e'} />
+      {/* Lashing collar */}
+      <path d="M13.2 8.8 L15.4 11" stroke="#f6c453" strokeWidth="1.9" strokeLinecap="round" />
+      {/* Barbed sculpted spearhead */}
+      <path
+        d="M14.2 6.8 L21.2 2.8 L17.4 10 L15.2 9.4 L14.5 11.2 L13.8 8.8 Z"
+        fill={`url(#${fire ? 'spearFireTip' : 'spearSteelTip'})`}
+        stroke={fire ? '#ffd166' : '#475569'}
+        strokeWidth="0.65"
+        strokeLinejoin="round"
+      />
     </svg>
   );
 }
@@ -2437,26 +2532,75 @@ function WeaponMiniSvg({ id, fireSpear }: { id: WeaponId; fireSpear: boolean }) 
   }
   if (id === 'bow') {
     return (
-      <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 shrink-0" aria-hidden="true">
-        <path d="M6 19 C13 18, 18 13, 19 6" stroke="#8f4e1c" strokeWidth="2.4" strokeLinecap="round" fill="none" />
-        <path d="M6 19 L19 6" stroke="#e8e2d0" strokeWidth="1.2" />
-        <path d="M7 10 L17 4 L14 14" stroke="#d9532b" strokeWidth="1.8" strokeLinecap="round" fill="none" />
+      <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" aria-hidden="true">
+        {/* Recurve limbs & horn tips */}
+        <path
+          d="M5 19.5 C4.5 15.5, 10 15.5, 13.5 12 C16.8 8.7, 15.6 5.2, 19.5 4.5"
+          stroke="#7c3e12"
+          strokeWidth="2.6"
+          strokeLinecap="round"
+          fill="none"
+        />
+        <circle cx="5" cy="19.5" r="1.2" fill="#fef3c7" />
+        <circle cx="19.5" cy="4.5" r="1.2" fill="#fef3c7" />
+        {/* Leather grip */}
+        <path d="M11.6 13.8 L14.2 11.2" stroke="#f5c451" strokeWidth="3.2" strokeLinecap="round" />
+        {/* Bowstring */}
+        <path d="M5.4 19 L19 5" stroke="#f8f4e6" strokeWidth="1.15" />
+        {/* Nocked feathered arrow */}
+        <path d="M7.5 16.5 L20 4" stroke="#b46b2a" strokeWidth="1.7" strokeLinecap="round" />
+        <path d="M16.8 4.4 L21 3 L19.6 7.2 Z" fill="#e2e8f0" stroke="#475569" strokeWidth="0.5" />
+        <path d="M7 14.5 L9.2 15.2 L8.2 18 Z" fill="#ef4444" />
       </svg>
     );
   }
   if (id === 'hammer') {
     return (
-      <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 shrink-0" aria-hidden="true">
-        <path d="M5 19 L14 10" stroke="#78421a" strokeWidth="2.4" strokeLinecap="round" />
-        <rect x="11" y="4" width="8.5" height="6" rx="1.5" transform="rotate(42 15 7)" fill="#6a7f91" />
-        <circle cx="17" cy="6" r="1.4" fill="#ffe066" />
+      <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" aria-hidden="true">
+        <defs>
+          <linearGradient id="hammerSteel" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor="#94a3b8" />
+            <stop offset="50%" stopColor="#475569" />
+            <stop offset="100%" stopColor="#e2e8f0" />
+          </linearGradient>
+        </defs>
+        {/* Hardwood handle + leather wrap + gold pommel */}
+        <path d="M4.2 19.8 L14.2 9.8" stroke="#783f15" strokeWidth="2.7" strokeLinecap="round" />
+        <path d="M5.5 18.5 L8.5 15.5" stroke="#3b1b07" strokeWidth="3.3" strokeLinecap="round" />
+        <circle cx="3.8" cy="20.2" r="1.4" fill="#f6c453" />
+        {/* Forged storm hammer head + gold rune bands */}
+        <g transform="rotate(42 15.2 7.8)">
+          <rect x="10.2" y="4.2" width="10" height="7" rx="1.8" fill="url(#hammerSteel)" stroke="#334155" strokeWidth="0.6" />
+          <rect x="12.2" y="4" width="1.5" height="7.4" rx="0.5" fill="#fbbf24" />
+          <rect x="16.7" y="4" width="1.5" height="7.4" rx="0.5" fill="#fbbf24" />
+          <polygon points="15.2,2.2 16.8,4.3 13.6,4.3" fill="#38bdf8" />
+        </g>
       </svg>
     );
   }
   return (
-    <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 shrink-0" aria-hidden="true">
-      <path d="M5 19 L15 9" stroke="#8f4e1c" strokeWidth="2.4" strokeLinecap="round" />
-      <path d="M12 6 L19 4 L18 11 L13 10 Z" fill="#9fb2c2" />
+    <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" aria-hidden="true">
+      <defs>
+        <linearGradient id="axeBlade" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor="#64748b" />
+          <stop offset="65%" stopColor="#cbd5e1" />
+          <stop offset="100%" stopColor="#ffffff" />
+        </linearGradient>
+      </defs>
+      {/* Curved handle + grip + brass pommel */}
+      <path d="M4.5 19.8 Q10 15 15.2 8.8" stroke="#7c4217" strokeWidth="2.6" strokeLinecap="round" fill="none" />
+      <path d="M5.5 18.8 L8.2 16.2" stroke="#3b1b07" strokeWidth="3.2" strokeLinecap="round" />
+      <circle cx="4.2" cy="20" r="1.35" fill="#f6c453" />
+      {/* Crescent honed axe head + rear spike */}
+      <path d="M13 6.8 L11 4.8 L14.5 6 Z" fill="#94a3b8" />
+      <path
+        d="M13.2 7.2 C16 4.2, 20 4, 21 7.2 C21.5 9.8, 19 12.2, 15.4 11.8 L13.4 9 Z"
+        fill="url(#axeBlade)"
+        stroke="#475569"
+        strokeWidth="0.6"
+        strokeLinejoin="round"
+      />
+      <circle cx="15.2" cy="8.4" r="1.2" fill="#f5c451" />
     </svg>
   );
 }

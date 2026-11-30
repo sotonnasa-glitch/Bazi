@@ -8,6 +8,10 @@ export type PropKind =
   | 'banana'
   | 'banyan'
   | 'willow'
+  | 'baobab'
+  | 'bamboo'
+  | 'mangrove'
+  | 'maple'
   | 'rock'
   | 'bush'
   | 'shell'
@@ -937,6 +941,19 @@ export function generateIslandWorld(seed: string): IslandWorldData {
 
   // Tall Sculpted Tropical Pine / Evergreen Groves
   scatterDisk('pine', CONFIG.PROPS.PINE_TREE_COUNT, CONFIG.PROPS.PINE_COLLIDER_RADIUS, 0, -4, 74, 62, 0.16, 0.88, 1.6, 5.2, 0.96, 1.42, 3, 0.54, true);
+
+  // Ancient Bottle-Trunk Baobab Trees in sunlit center & savanna plateaus
+  scatterDisk('baobab', CONFIG.PROPS.BAOBAB_TREE_COUNT, CONFIG.PROPS.BAOBAB_COLLIDER_RADIUS, 0, 2, 68, 56, 0.2, 0.85, 1.5, 4.1, 0.96, 1.28, 3, 0.45, true);
+
+  // Tall Segmented Bamboo Groves near Crystal Spring & lush mid-island glades
+  scatterDisk('bamboo', Math.ceil(CONFIG.PROPS.BAMBOO_COUNT * 0.5), CONFIG.PROPS.BAMBOO_COLLIDER_RADIUS, SPRING.CX, SPRING.CZ, 24, 22, 0.35, 0.95, 1.2, 3.8, 0.94, 1.34, 3, 0.52, false);
+  scatterDisk('bamboo', Math.floor(CONFIG.PROPS.BAMBOO_COUNT * 0.5), CONFIG.PROPS.BAMBOO_COLLIDER_RADIUS, 16, 6, 36, 32, 0.22, 0.9, 1.25, 3.8, 0.94, 1.34, 3, 0.52, true);
+
+  // Coastal Arched-Root Mangrove Trees along tidal shallows & warm coves
+  scatterDisk('mangrove', CONFIG.PROPS.MANGROVE_COUNT, CONFIG.PROPS.MANGROVE_COLLIDER_RADIUS, 0, 0, CONFIG.WORLD.ISLAND_RX, CONFIG.WORLD.ISLAND_RZ, 0.72, 0.96, 0.12, 1.05, 0.92, 1.28, 3, 0.55, false);
+
+  // Sun-Golden & Crimson Tropical Maple Trees across upland groves
+  scatterDisk('maple', CONFIG.PROPS.MAPLE_TREE_COUNT, CONFIG.PROPS.MAPLE_COLLIDER_RADIUS, 0, 0, 62, 52, 0.18, 0.88, 1.45, 4.3, 0.95, 1.32, 3, 0.5, true);
 
   // Decorative Natural Boulders (scenery only — stone mining removed!)
   scatterDisk('rock', CONFIG.PROPS.ROCK_COUNT, CONFIG.PROPS.ROCK_COLLIDER_RADIUS, 0, 0, 80, 68, 0.14, 0.94, 0.7, 7.2, 0.85, 1.42, 3, 0.68, true);

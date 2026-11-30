@@ -60,4 +60,16 @@ test('weather ambience responds to shore proximity, tsunami surge, and lightning
   });
   assert.equal(lightning.effectiveWeather, 'storm');
   assert.ok(lightning.windHowlGain > shore.windHowlGain);
+
+  const cyclone = computeWeatherAmbienceProfile('clear', {
+    nearShore: true,
+    isPlaying: true,
+    activeEvent: 'cyclone',
+  });
+  assert.ok(cyclone.windGain > stormWinBoostCheck(shore.windGain));
+  assert.ok(cyclone.windHowlGain > lightning.windHowlGain);
 });
+
+function stormWinBoostCheck(clearWind: number): number {
+  return clearWind * 4;
+}

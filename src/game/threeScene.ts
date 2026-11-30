@@ -20,18 +20,23 @@ import {
   type AnimalVisualRig,
 } from './animalModels';
 import {
+  buildAgaveSucculentGeometry,
   buildAirplaneFuselageWingGeo,
   buildAirplanePropellerGeo,
   buildAncientBoneShrineGeo,
   buildAnvilGeometry,
   buildArrowGeometry,
   buildAxeToolGeometry,
+  buildBambooCanopyGeometry,
+  buildBambooTrunkGeometry,
   buildBananaBunchGeometry,
   buildBananaCanopyGeometry,
   buildBananaItemGeometry,
   buildBananaTrunkGeometry,
   buildBanyanCanopyGeometry,
   buildBanyanTrunkGeometry,
+  buildBaobabCanopyGeometry,
+  buildBaobabTrunkGeometry,
   buildBeachStarfishGeometry,
   buildBellflowerSpikeGeometry,
   buildBirdTorsoGeometry,
@@ -63,7 +68,14 @@ import {
   buildLeafSnowQuadGeometry,
   buildLightningBoltGeometry,
   buildLotusBloomGeometry,
+  buildMangroveCanopyGeometry,
+  buildMangroveTrunkGeometry,
+  buildMapleCanopyGeometry,
+  buildMapleTrunkGeometry,
   buildMeatCutGeometry,
+  buildMonsteraPlantGeometry,
+  buildNightBloomGeometry,
+  buildOrchidBloomGeometry,
   buildOrganicBasaltCragGeometry,
   buildPalmCanopyGeometry,
   buildParachuteCanopyGeo,
@@ -100,6 +112,7 @@ import {
   exportSavedRunSnapshot,
   getPlayerSpeedScale,
   getSurvivalHudView,
+  isBoatVictoryReady,
   lightCampfire,
   openBuriedTempleDoor,
   requestBowShotAt,
@@ -122,6 +135,12 @@ import {
   type SurvivalHudView,
   type SurvivalState,
 } from './survival';
+import {
+  computeCompassSnapshot,
+  cycleCompassPinMode,
+  type CompassPinMode,
+  type CompassSnapshot,
+} from './compass';
 import { getAnimalSpecies, isHostilePredatorActor } from './wildlife';
 import { createProceduralTextureSet } from './textures';
 import {
@@ -174,6 +193,7 @@ export interface ThreeSceneCallbacks {
   onDamageTaken?: (damage: number, screenX: number, screenY: number) => void;
   onCombatHit?: (damage: number, screenX: number, screenY: number, nameFa: string, defeated: boolean) => void;
   onOutcomeChange?: (outcome: GameOutcome) => void;
+  onCompassUpdate?: (compass: CompassSnapshot) => void;
 }
 
 export interface ThreeIslandController {
@@ -196,6 +216,7 @@ export interface ThreeIslandController {
   triggerLandmark: (id: StrangeLandmarkId) => { triggered: boolean; label: string };
   triggerLandmarkSpecial: (id: StrangeLandmarkId) => { triggered: boolean; label: string };
   triggerVictoryVoyage: () => boolean;
+  cycleCompassPin: () => CompassPinMode;
   setWildlifeDifficulty: (difficulty: WildlifeDifficulty) => void;
   getWildlifeDifficulty: () => WildlifeDifficulty;
   toggleMute: () => boolean;
@@ -337,6 +358,7 @@ interface SurvivorRig {
   toolMats: {
     axe: THREE.MeshStandardMaterial;
     spear: THREE.MeshStandardMaterial;
+    fireSpear: THREE.MeshStandardMaterial;
     bow: THREE.MeshStandardMaterial;
     hammer: THREE.MeshStandardMaterial;
   };
@@ -509,12 +531,19 @@ function buildCartoonSurvivor(
   const makeToolMat = () =>
     new THREE.MeshStandardMaterial({
       color: 0xffffff,
-      roughness: 0.45,
-      metalness: 0.14,
+      roughness: 0.34,
+      metalness: 0.28,
       vertexColors: true,
     });
   const axeMat = makeToolMat();
   const spearMat = makeToolMat();
+  const fireSpearMat = new THREE.MeshStandardMaterial({
+    roughness: 0.32,
+    metalness: 0.26,
+    vertexColors: true,
+    emissive: new THREE.Color(0xff4d0a),
+    emissiveIntensity: 0.48,
+  });
   const bowMat = makeToolMat();
   const hammerMat = makeToolMat();
   const rodMat = makeToolMat();
@@ -527,6 +556,7 @@ function buildCartoonSurvivor(
   rigDisposables.push(
     axeMat,
     spearMat,
+    fireSpearMat,
     bowMat,
     hammerMat,
     rodMat,
@@ -553,7 +583,7 @@ function buildCartoonSurvivor(
   spearMesh.visible = false;
   rightArm.add(spearMesh);
 
-  const fireSpearMesh = new THREE.Mesh(fireSpearGeo, spearMat);
+  const fireSpearMesh = new THREE.Mesh(fireSpearGeo, fireSpearMat);
   fireSpearMesh.position.set(0, -0.24, 0.05);
   fireSpearMesh.rotation.x = Math.PI * 0.48;
   fireSpearMesh.castShadow = true;
@@ -653,6 +683,7 @@ function buildCartoonSurvivor(
     toolMats: {
       axe: axeMat,
       spear: spearMat,
+      fireSpear: fireSpearMat,
       bow: bowMat,
       hammer: hammerMat,
     },
@@ -722,7 +753,7 @@ export function createThreeIslandGame(
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.06;
+  renderer.toneMappingExposure = 1.1;
 
   renderer.domElement.style.width = '100%';
   renderer.domElement.style.height = '100%';
@@ -736,7 +767,7 @@ export function createThreeIslandGame(
   const pmrem = new THREE.PMREMGenerator(renderer);
   const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
   scene.environment = envTex;
-  scene.environmentIntensity = 0.36;
+  scene.environmentIntensity = 0.42;
 
   const skyDome = buildSkyDome();
   scene.add(skyDome.mesh);
@@ -926,30 +957,32 @@ export function createThreeIslandGame(
         vec3 col = mix(uDeepColor, uShallowColor, shallowMask);
 
         float ripple = wavePattern(vWorldPos.xz * 1.15, uTime);
-        float causticA = smoothstep(0.32, 0.92, wavePattern(vWorldPos.xz * 0.76 + vec2(uTime * 0.25, -uTime * 0.18), uTime * 1.25));
-        float causticB = smoothstep(0.45, 0.95, wavePattern(vWorldPos.xz * 1.18 - vec2(uTime * 0.14, uTime * 0.22), uTime * 0.9));
-        col += vec3(0.11, 0.24, 0.27) * (causticA * 0.75 + causticB * 0.45) * (0.35 + 0.65 * shallowMask);
+        float swellRipple = wavePattern(vWorldPos.xz * 0.42 + vec2(uTime * 0.18, -uTime * 0.14), uTime * 0.72);
+        float causticA = smoothstep(0.30, 0.90, wavePattern(vWorldPos.xz * 0.76 + vec2(uTime * 0.25, -uTime * 0.18), uTime * 1.25));
+        float causticB = smoothstep(0.42, 0.94, wavePattern(vWorldPos.xz * 1.18 - vec2(uTime * 0.14, uTime * 0.22), uTime * 0.9));
+        col += vec3(0.14, 0.28, 0.31) * (causticA * 0.78 + causticB * 0.48) * (0.38 + 0.62 * shallowMask);
 
         vec3 viewDir = normalize(cameraPosition - vWorldPos);
-        vec3 waveN = normalize(vec3(ripple * 0.09, 1.0, wavePattern(vWorldPos.xz * 1.35 + 4.2, -uTime) * 0.09));
+        vec3 waveN = normalize(vec3((ripple + swellRipple * 0.45) * 0.1, 1.0, wavePattern(vWorldPos.xz * 1.35 + 4.2, -uTime) * 0.1));
         vec3 halfVec = normalize(uSunDir + viewDir);
-        float spec = pow(max(dot(waveN, halfVec), 0.0), 40.0);
-        col += uSunTint * spec * 0.62;
+        float spec = pow(max(dot(waveN, halfVec), 0.0), 48.0);
+        float glint = pow(max(dot(waveN, halfVec), 0.0), 14.0) * 0.18;
+        col += uSunTint * (spec * 0.85 + glint);
 
-        float foamZone = 1.0 - smoothstep(0.02, 1.08, waterDepth);
-        float surfWave = sin(waterDepth * 21.0 - uTime * 2.8 + ripple * 2.0);
-        float shoreLine = 1.0 - smoothstep(0.0, 0.22, waterDepth);
-        float foamAmt = clamp(shoreLine * 0.92 + foamZone * smoothstep(0.28, 0.84, surfWave) * 0.72, 0.0, 1.0);
-        col = mix(col, uFoamColor, foamAmt * 0.9);
+        float foamZone = 1.0 - smoothstep(0.02, 1.16, waterDepth);
+        float surfWave = sin(waterDepth * 21.0 - uTime * 2.8 + ripple * 2.1);
+        float shoreLine = 1.0 - smoothstep(0.0, 0.24, waterDepth);
+        float foamAmt = clamp(shoreLine * 0.94 + foamZone * smoothstep(0.26, 0.82, surfWave) * 0.76, 0.0, 1.0);
+        col = mix(col, uFoamColor, foamAmt * 0.92);
 
-        float fresnel = pow(1.0 - max(dot(viewDir, vec3(0.0, 1.0, 0.0)), 0.0), 2.8);
-        col = mix(col, uFogColor, fresnel * 0.34);
+        float fresnel = pow(1.0 - max(dot(viewDir, vec3(0.0, 1.0, 0.0)), 0.0), 2.5);
+        col = mix(col, mix(uFogColor, uShallowColor * 1.25, 0.25), fresnel * 0.42);
 
         float dist = length(cameraPosition - vWorldPos);
         float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * dist * dist);
         col = mix(col, uFogColor, clamp(fogFactor, 0.0, 1.0));
 
-        float alpha = mix(0.95, 0.68, shallowMask * (1.0 - foamAmt * 0.52));
+        float alpha = mix(0.95, 0.66, shallowMask * (1.0 - foamAmt * 0.54));
         gl_FragColor = vec4(col, alpha);
       }
     `,
@@ -1172,13 +1205,17 @@ export function createThreeIslandGame(
   const hazardDiscGeo = new THREE.CircleGeometry(0.92, 24);
   hazardDiscGeo.rotateX(-Math.PI / 2);
   const hazardMeteorGeo = new THREE.SphereGeometry(0.45, 10, 8);
+  const whirlwindGeo = new THREE.CylinderGeometry(1.15, 0.22, 4.8, 16, 4, true);
+  whirlwindGeo.translate(0, 2.4, 0);
   const hazardVisPool: Array<{
     ring: THREE.Mesh;
     disc: THREE.Mesh;
     proj: THREE.Mesh;
+    whirlwind: THREE.Mesh;
     ringMat: THREE.MeshBasicMaterial;
     discMat: THREE.MeshBasicMaterial;
     projMat: THREE.MeshBasicMaterial;
+    whirlwindMat: THREE.MeshBasicMaterial;
   }> = [];
   for (let i = 0; i < 10; i += 1) {
     const ringMat = new THREE.MeshBasicMaterial({
@@ -1196,17 +1233,28 @@ export function createThreeIslandGame(
       depthWrite: false,
     });
     const projMat = new THREE.MeshBasicMaterial({ color: 0xffa62b });
+    const whirlwindMat = new THREE.MeshBasicMaterial({
+      color: 0x9ef6ff,
+      transparent: true,
+      opacity: 0.52,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      wireframe: false,
+    });
     const ring = new THREE.Mesh(hazardRingGeo, ringMat);
     const disc = new THREE.Mesh(hazardDiscGeo, discMat);
     const proj = new THREE.Mesh(hazardMeteorGeo, projMat);
+    const whirlwind = new THREE.Mesh(whirlwindGeo, whirlwindMat);
     ring.visible = false;
     disc.visible = false;
     proj.visible = false;
+    whirlwind.visible = false;
     ring.renderOrder = 4;
     disc.renderOrder = 4;
-    scene.add(ring, disc, proj);
-    disposables.push(ringMat, discMat, projMat);
-    hazardVisPool.push({ ring, disc, proj, ringMat, discMat, projMat });
+    whirlwind.renderOrder = 4;
+    scene.add(ring, disc, proj, whirlwind);
+    disposables.push(ringMat, discMat, projMat, whirlwindMat);
+    hazardVisPool.push({ ring, disc, proj, whirlwind, ringMat, discMat, projMat, whirlwindMat });
   }
 
   const boltGeo = buildLightningBoltGeometry();
@@ -1398,14 +1446,41 @@ export function createThreeIslandGame(
       ph: i * 0.91,
     });
   }
+
+  // Sunlit Golden Forest Pollen Motes for Richer Daytime Atmosphere
+  const sunPollenCount = 44;
+  const sunPollenGeo = new THREE.SphereGeometry(0.055, 5, 4);
+  const sunPollenMat = new THREE.MeshBasicMaterial({
+    color: 0xfff0a8,
+    transparent: true,
+    opacity: 0.56,
+  });
+  const sunPollenInst = new THREE.InstancedMesh(sunPollenGeo, sunPollenMat, sunPollenCount);
+  sunPollenInst.frustumCulled = false;
+  sunPollenInst.visible = false;
+  scene.add(sunPollenInst);
+  const sunPollenSeeds: Array<{ ox: number; oz: number; y: number; spd: number; ph: number }> = [];
+  for (let i = 0; i < sunPollenCount; i += 1) {
+    sunPollenSeeds.push({
+      ox: Math.sin(i * 11.7) * 18,
+      oz: Math.cos(i * 15.3) * 18,
+      y: 0.6 + (i % 6) * 0.55,
+      spd: 0.45 + (i % 4) * 0.18,
+      ph: i * 1.17,
+    });
+  }
+
   disposables.push(
     tsunamiWaveGeo,
     tsunamiWaveMat,
     tsunamiFoamGeo,
     tsunamiFoamMat,
     lavaPoolVisualGeo,
+    whirlwindGeo,
     duskFireflyGeo,
-    duskFireflyMat
+    duskFireflyMat,
+    sunPollenGeo,
+    sunPollenMat
   );
   let quakeStumbleCooldown = 0;
   let quakeDustCooldown = 0;
@@ -4461,6 +4536,296 @@ export function createThreeIslandGame(
       islandDisposables.push(wCanopyMat, wTrunkGeo, wCanopyGeo, wShadowGeo);
     }
 
+    // 4F. ANCIENT BAOBAB TREES
+    const baobabProps = world.props.filter((p) => p.kind === 'baobab');
+    if (baobabProps.length > 0) {
+      const bbTrunkGeo = buildBaobabTrunkGeometry();
+      const bbCanopyGeo = buildBaobabCanopyGeometry();
+      const bbShadowGeo = new THREE.CircleGeometry(1.75, 14);
+      bbShadowGeo.rotateX(-Math.PI / 2);
+
+      const bbTrunkMat = getPbrMat(0x7c5a46, 0.9);
+      const bbCanopyMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 0.8,
+        vertexColors: true,
+      });
+      applySeasonAndWind(bbCanopyMat, 'foliage', 2.8, 0.22);
+
+      const bbTrunkInst = new THREE.InstancedMesh(bbTrunkGeo, bbTrunkMat, baobabProps.length);
+      const bbCanopyInst = new THREE.InstancedMesh(bbCanopyGeo, bbCanopyMat, baobabProps.length);
+      const bbShadowInst = new THREE.InstancedMesh(bbShadowGeo, shadowDiscMat, baobabProps.length);
+      const bbStumpInst = new THREE.InstancedMesh(treeStumpGeo, treeStumpMat, baobabProps.length);
+      bbTrunkInst.castShadow = !isSoftwareGl;
+      bbCanopyInst.castShadow = !isSoftwareGl;
+
+      const bbPalette = [new THREE.Color(0x7fb83c), new THREE.Color(0x64a32e), new THREE.Color(0x8ec445)];
+      const dummy = new THREE.Object3D();
+      baobabProps.forEach((p: IslandProp, idx: number) => {
+        dummy.position.set(p.x, p.y - 0.14, p.z);
+        dummy.rotation.set(0, p.rotationY, 0);
+        dummy.scale.setScalar(p.scale);
+        dummy.updateMatrix();
+        bbTrunkInst.setMatrixAt(idx, dummy.matrix);
+        bbCanopyInst.setMatrixAt(idx, dummy.matrix);
+        bbCanopyInst.setColorAt(idx, bbPalette[idx % bbPalette.length]);
+        bbStumpInst.setMatrixAt(idx, hideDummy.matrix);
+
+        treeNodeVisuals.set(p.id, {
+          instMesh: bbTrunkInst,
+          extraMeshes: [bbCanopyInst],
+          shadowMesh: bbShadowInst,
+          shadowOffsetX: 0.25,
+          shadowOffsetZ: 0.14,
+          stumpMesh: bbStumpInst,
+          stumpIndex: idx,
+          index: idx,
+          prop: p,
+          wobble: 0,
+          fallDirAngle: p.rotationY + 0.55,
+          dirty: false,
+        });
+
+        dummy.position.set(p.x + 0.25 * p.scale, p.y + 0.05, p.z + 0.14 * p.scale);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.setScalar(p.scale);
+        dummy.updateMatrix();
+        bbShadowInst.setMatrixAt(idx, dummy.matrix);
+      });
+
+      bbTrunkInst.instanceMatrix.needsUpdate = true;
+      bbCanopyInst.instanceMatrix.needsUpdate = true;
+      bbStumpInst.instanceMatrix.needsUpdate = true;
+      if (bbCanopyInst.instanceColor) bbCanopyInst.instanceColor.needsUpdate = true;
+      bbShadowInst.instanceMatrix.needsUpdate = true;
+      bbTrunkInst.computeBoundingSphere();
+      bbCanopyInst.computeBoundingSphere();
+      bbShadowInst.computeBoundingSphere();
+      bbStumpInst.computeBoundingSphere();
+
+      islandGroup.add(bbShadowInst, bbStumpInst, bbTrunkInst, bbCanopyInst);
+      islandDisposables.push(bbCanopyMat, bbTrunkGeo, bbCanopyGeo, bbShadowGeo);
+    }
+
+    // 4G. TROPICAL BAMBOO GROVES
+    const bambooProps = world.props.filter((p) => p.kind === 'bamboo');
+    if (bambooProps.length > 0) {
+      const bmTrunkGeo = buildBambooTrunkGeometry();
+      const bmCanopyGeo = buildBambooCanopyGeometry();
+      const bmShadowGeo = new THREE.CircleGeometry(1.05, 12);
+      bmShadowGeo.rotateX(-Math.PI / 2);
+
+      const bmTrunkMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 0.52,
+        vertexColors: true,
+      });
+      const bmCanopyMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 0.72,
+        side: THREE.DoubleSide,
+        vertexColors: true,
+      });
+      applySeasonAndWind(bmTrunkMat, 'foliage', 0.4, 0.18);
+      applySeasonAndWind(bmCanopyMat, 'foliage', 1.8, 0.34);
+
+      const bmTrunkInst = new THREE.InstancedMesh(bmTrunkGeo, bmTrunkMat, bambooProps.length);
+      const bmCanopyInst = new THREE.InstancedMesh(bmCanopyGeo, bmCanopyMat, bambooProps.length);
+      const bmShadowInst = new THREE.InstancedMesh(bmShadowGeo, shadowDiscMat, bambooProps.length);
+      const bmStumpInst = new THREE.InstancedMesh(treeStumpGeo, treeStumpMat, bambooProps.length);
+
+      const bmPalette = [new THREE.Color(0x52c445), new THREE.Color(0x6bd452), new THREE.Color(0x3ba636)];
+      const dummy = new THREE.Object3D();
+      bambooProps.forEach((p: IslandProp, idx: number) => {
+        dummy.position.set(p.x, p.y - 0.12, p.z);
+        dummy.rotation.set(0, p.rotationY, 0);
+        dummy.scale.setScalar(p.scale);
+        dummy.updateMatrix();
+        bmTrunkInst.setMatrixAt(idx, dummy.matrix);
+        bmCanopyInst.setMatrixAt(idx, dummy.matrix);
+        bmCanopyInst.setColorAt(idx, bmPalette[idx % bmPalette.length]);
+        bmStumpInst.setMatrixAt(idx, hideDummy.matrix);
+
+        treeNodeVisuals.set(p.id, {
+          instMesh: bmTrunkInst,
+          extraMeshes: [bmCanopyInst],
+          shadowMesh: bmShadowInst,
+          shadowOffsetX: 0.14,
+          shadowOffsetZ: 0.08,
+          stumpMesh: bmStumpInst,
+          stumpIndex: idx,
+          index: idx,
+          prop: p,
+          wobble: 0,
+          fallDirAngle: p.rotationY + 0.35,
+          dirty: false,
+        });
+
+        dummy.position.set(p.x + 0.14 * p.scale, p.y + 0.05, p.z + 0.08 * p.scale);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.setScalar(p.scale);
+        dummy.updateMatrix();
+        bmShadowInst.setMatrixAt(idx, dummy.matrix);
+      });
+
+      bmTrunkInst.instanceMatrix.needsUpdate = true;
+      bmCanopyInst.instanceMatrix.needsUpdate = true;
+      bmStumpInst.instanceMatrix.needsUpdate = true;
+      if (bmCanopyInst.instanceColor) bmCanopyInst.instanceColor.needsUpdate = true;
+      bmShadowInst.instanceMatrix.needsUpdate = true;
+      bmTrunkInst.computeBoundingSphere();
+      bmCanopyInst.computeBoundingSphere();
+      bmShadowInst.computeBoundingSphere();
+      bmStumpInst.computeBoundingSphere();
+
+      islandGroup.add(bmShadowInst, bmStumpInst, bmTrunkInst, bmCanopyInst);
+      islandDisposables.push(bmTrunkMat, bmCanopyMat, bmTrunkGeo, bmCanopyGeo, bmShadowGeo);
+    }
+
+    // 4H. COASTAL STILT MANGROVE TREES
+    const mangroveProps = world.props.filter((p) => p.kind === 'mangrove');
+    if (mangroveProps.length > 0) {
+      const mgTrunkGeo = buildMangroveTrunkGeometry();
+      const mgCanopyGeo = buildMangroveCanopyGeometry();
+      const mgShadowGeo = new THREE.CircleGeometry(1.45, 14);
+      mgShadowGeo.rotateX(-Math.PI / 2);
+
+      const mgTrunkMat = getPbrMat(0x5e422e, 0.88);
+      const mgCanopyMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 0.78,
+        vertexColors: true,
+      });
+      applySeasonAndWind(mgCanopyMat, 'foliage', 1.8, 0.25);
+
+      const mgTrunkInst = new THREE.InstancedMesh(mgTrunkGeo, mgTrunkMat, mangroveProps.length);
+      const mgCanopyInst = new THREE.InstancedMesh(mgCanopyGeo, mgCanopyMat, mangroveProps.length);
+      const mgShadowInst = new THREE.InstancedMesh(mgShadowGeo, shadowDiscMat, mangroveProps.length);
+      const mgStumpInst = new THREE.InstancedMesh(treeStumpGeo, treeStumpMat, mangroveProps.length);
+
+      const mgPalette = [new THREE.Color(0x289948), new THREE.Color(0x36ad54), new THREE.Color(0x1f8241)];
+      const dummy = new THREE.Object3D();
+      mangroveProps.forEach((p: IslandProp, idx: number) => {
+        dummy.position.set(p.x, p.y - 0.14, p.z);
+        dummy.rotation.set(0, p.rotationY, 0);
+        dummy.scale.setScalar(p.scale);
+        dummy.updateMatrix();
+        mgTrunkInst.setMatrixAt(idx, dummy.matrix);
+        mgCanopyInst.setMatrixAt(idx, dummy.matrix);
+        mgCanopyInst.setColorAt(idx, mgPalette[idx % mgPalette.length]);
+        mgStumpInst.setMatrixAt(idx, hideDummy.matrix);
+
+        treeNodeVisuals.set(p.id, {
+          instMesh: mgTrunkInst,
+          extraMeshes: [mgCanopyInst],
+          shadowMesh: mgShadowInst,
+          shadowOffsetX: 0.22,
+          shadowOffsetZ: 0.1,
+          stumpMesh: mgStumpInst,
+          stumpIndex: idx,
+          index: idx,
+          prop: p,
+          wobble: 0,
+          fallDirAngle: p.rotationY - 0.4,
+          dirty: false,
+        });
+
+        dummy.position.set(p.x + 0.22 * p.scale, p.y + 0.05, p.z + 0.1 * p.scale);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.setScalar(p.scale);
+        dummy.updateMatrix();
+        mgShadowInst.setMatrixAt(idx, dummy.matrix);
+      });
+
+      mgTrunkInst.instanceMatrix.needsUpdate = true;
+      mgCanopyInst.instanceMatrix.needsUpdate = true;
+      mgStumpInst.instanceMatrix.needsUpdate = true;
+      if (mgCanopyInst.instanceColor) mgCanopyInst.instanceColor.needsUpdate = true;
+      mgShadowInst.instanceMatrix.needsUpdate = true;
+      mgTrunkInst.computeBoundingSphere();
+      mgCanopyInst.computeBoundingSphere();
+      mgShadowInst.computeBoundingSphere();
+      mgStumpInst.computeBoundingSphere();
+
+      islandGroup.add(mgShadowInst, mgStumpInst, mgTrunkInst, mgCanopyInst);
+      islandDisposables.push(mgCanopyMat, mgTrunkGeo, mgCanopyGeo, mgShadowGeo);
+    }
+
+    // 4I. HIGHLAND AMBER & CRIMSON MAPLE TREES
+    const mapleProps = world.props.filter((p) => p.kind === 'maple');
+    if (mapleProps.length > 0) {
+      const mpTrunkGeo = buildMapleTrunkGeometry();
+      const mpCanopyGeo = buildMapleCanopyGeometry();
+      const mpShadowGeo = new THREE.CircleGeometry(1.42, 14);
+      mpShadowGeo.rotateX(-Math.PI / 2);
+
+      const mpTrunkMat = getPbrMat(0x5d402c, 0.88);
+      const mpCanopyMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 0.76,
+        vertexColors: true,
+      });
+      applySeasonAndWind(mpCanopyMat, 'foliage', 2.0, 0.26);
+
+      const mpTrunkInst = new THREE.InstancedMesh(mpTrunkGeo, mpTrunkMat, mapleProps.length);
+      const mpCanopyInst = new THREE.InstancedMesh(mpCanopyGeo, mpCanopyMat, mapleProps.length);
+      const mpShadowInst = new THREE.InstancedMesh(mpShadowGeo, shadowDiscMat, mapleProps.length);
+      const mpStumpInst = new THREE.InstancedMesh(treeStumpGeo, treeStumpMat, mapleProps.length);
+      mpTrunkInst.castShadow = !isSoftwareGl;
+
+      const mpPalette = [
+        new THREE.Color(0xf26422),
+        new THREE.Color(0xe6452e),
+        new THREE.Color(0xf59220),
+        new THREE.Color(0xd93829),
+      ];
+      const dummy = new THREE.Object3D();
+      mapleProps.forEach((p: IslandProp, idx: number) => {
+        dummy.position.set(p.x, p.y - 0.14, p.z);
+        dummy.rotation.set(0, p.rotationY, 0);
+        dummy.scale.setScalar(p.scale);
+        dummy.updateMatrix();
+        mpTrunkInst.setMatrixAt(idx, dummy.matrix);
+        mpCanopyInst.setMatrixAt(idx, dummy.matrix);
+        mpCanopyInst.setColorAt(idx, mpPalette[idx % mpPalette.length]);
+        mpStumpInst.setMatrixAt(idx, hideDummy.matrix);
+
+        treeNodeVisuals.set(p.id, {
+          instMesh: mpTrunkInst,
+          extraMeshes: [mpCanopyInst],
+          shadowMesh: mpShadowInst,
+          shadowOffsetX: 0.22,
+          shadowOffsetZ: 0.12,
+          stumpMesh: mpStumpInst,
+          stumpIndex: idx,
+          index: idx,
+          prop: p,
+          wobble: 0,
+          fallDirAngle: p.rotationY + 0.7,
+          dirty: false,
+        });
+
+        dummy.position.set(p.x + 0.22 * p.scale, p.y + 0.05, p.z + 0.12 * p.scale);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.setScalar(p.scale);
+        dummy.updateMatrix();
+        mpShadowInst.setMatrixAt(idx, dummy.matrix);
+      });
+
+      mpTrunkInst.instanceMatrix.needsUpdate = true;
+      mpCanopyInst.instanceMatrix.needsUpdate = true;
+      mpStumpInst.instanceMatrix.needsUpdate = true;
+      if (mpCanopyInst.instanceColor) mpCanopyInst.instanceColor.needsUpdate = true;
+      mpShadowInst.instanceMatrix.needsUpdate = true;
+      mpTrunkInst.computeBoundingSphere();
+      mpCanopyInst.computeBoundingSphere();
+      mpShadowInst.computeBoundingSphere();
+      mpStumpInst.computeBoundingSphere();
+
+      islandGroup.add(mpShadowInst, mpStumpInst, mpTrunkInst, mpCanopyInst);
+      islandDisposables.push(mpCanopyMat, mpTrunkGeo, mpCanopyGeo, mpShadowGeo);
+    }
+
     // 5. INSTANCED ORGANIC CRYSTAL CLUSTERS
     const crystalProps = world.props.filter((p) => p.kind === 'crystal');
     if (crystalProps.length > 0) {
@@ -5043,6 +5408,145 @@ export function createThreeIslandGame(
     }
     islandDisposables.push(lotusMat, lotusGeo);
 
+    // 9F. GIANT TROPICAL MONSTERA CLUSTERS
+    const monsteraGeo = buildMonsteraPlantGeometry();
+    const monsteraMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.74,
+      side: THREE.DoubleSide,
+      vertexColors: true,
+    });
+    applySeasonAndWind(monsteraMat, 'foliage', 0.08, 0.26);
+    const monsteraMatrices: THREE.Matrix4[] = [];
+    for (let i = 0; i < CONFIG.PROPS.MONSTERA_COUNT; i += 1) {
+      const a = floraRng() * Math.PI * 2;
+      const r = (0.1 + Math.sqrt(floraRng()) * 0.72) * CONFIG.WORLD.ISLAND_RX;
+      const mx = Math.cos(a) * r;
+      const mz = Math.sin(a) * (r * (CONFIG.WORLD.ISLAND_RZ / CONFIG.WORLD.ISLAND_RX));
+      const my = groundHeightAt(mx, mz, world);
+      if (my < 0.72 || my > 4.2) continue;
+      dummy.position.set(mx, my - 0.04, mz);
+      dummy.rotation.set(0, floraRng() * Math.PI * 2, 0);
+      dummy.scale.setScalar(0.8 + floraRng() * 0.65);
+      dummy.updateMatrix();
+      monsteraMatrices.push(dummy.matrix.clone());
+    }
+    if (monsteraMatrices.length > 0) {
+      const mInst = new THREE.InstancedMesh(monsteraGeo, monsteraMat, monsteraMatrices.length);
+      monsteraMatrices.forEach((m, idx) => mInst.setMatrixAt(idx, m));
+      mInst.instanceMatrix.needsUpdate = true;
+      mInst.computeBoundingSphere();
+      islandGroup.add(mInst);
+    }
+    islandDisposables.push(monsteraMat, monsteraGeo);
+
+    // 9G. COASTAL DUNE & ROCKY AGAVE ROSETTES
+    const agaveGeo = buildAgaveSucculentGeometry();
+    const agaveMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.62,
+      vertexColors: true,
+    });
+    const agaveMatrices: THREE.Matrix4[] = [];
+    for (let i = 0; i < CONFIG.PROPS.AGAVE_COUNT; i += 1) {
+      const a = floraRng() * Math.PI * 2;
+      const r = (0.64 + floraRng() * 0.28) * CONFIG.WORLD.ISLAND_RX;
+      const ax = Math.cos(a) * r;
+      const az = Math.sin(a) * (r * (CONFIG.WORLD.ISLAND_RZ / CONFIG.WORLD.ISLAND_RX));
+      const ay = groundHeightAt(ax, az, world);
+      if (ay < 0.35 || ay > 4.5) continue;
+      dummy.position.set(ax, ay - 0.04, az);
+      dummy.rotation.set(0, floraRng() * Math.PI * 2, 0);
+      dummy.scale.setScalar(0.75 + floraRng() * 0.65);
+      dummy.updateMatrix();
+      agaveMatrices.push(dummy.matrix.clone());
+    }
+    if (agaveMatrices.length > 0) {
+      const agInst = new THREE.InstancedMesh(agaveGeo, agaveMat, agaveMatrices.length);
+      agaveMatrices.forEach((m, idx) => agInst.setMatrixAt(idx, m));
+      agInst.instanceMatrix.needsUpdate = true;
+      agInst.computeBoundingSphere();
+      islandGroup.add(agInst);
+    }
+    islandDisposables.push(agaveMat, agaveGeo);
+
+    // 9H. EXOTIC ISLAND ORCHIDS
+    const orchidGeo = buildOrchidBloomGeometry();
+    const orchidMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.45,
+      side: THREE.DoubleSide,
+      vertexColors: true,
+    });
+    applySeasonAndWind(orchidMat, 'foliage', 0.08, 0.2);
+    const orchidMatrices: THREE.Matrix4[] = [];
+    for (let i = 0; i < CONFIG.PROPS.ORCHID_COUNT; i += 1) {
+      const a = floraRng() * Math.PI * 2;
+      const r = (0.12 + Math.sqrt(floraRng()) * 0.68) * CONFIG.WORLD.ISLAND_RX;
+      const ox = Math.cos(a) * r;
+      const oz = Math.sin(a) * (r * (CONFIG.WORLD.ISLAND_RZ / CONFIG.WORLD.ISLAND_RX));
+      const oy = groundHeightAt(ox, oz, world);
+      if (oy < 0.78 || oy > 4.1) continue;
+      dummy.position.set(ox, oy - 0.03, oz);
+      dummy.rotation.set(0, floraRng() * Math.PI * 2, 0);
+      dummy.scale.setScalar(0.85 + floraRng() * 0.65);
+      dummy.updateMatrix();
+      orchidMatrices.push(dummy.matrix.clone());
+    }
+    if (orchidMatrices.length > 0) {
+      const orInst = new THREE.InstancedMesh(orchidGeo, orchidMat, orchidMatrices.length);
+      orchidMatrices.forEach((m, idx) => orInst.setMatrixAt(idx, m));
+      orInst.instanceMatrix.needsUpdate = true;
+      orInst.computeBoundingSphere();
+      islandGroup.add(orInst);
+    }
+    islandDisposables.push(orchidMat, orchidGeo);
+
+    // 9I. BIOLUMINESCENT NIGHT-BLOOM FLORA (Ruins, Temple & Mushroom Groves)
+    const nightBloomGeo = buildNightBloomGeometry();
+    const nightBloomMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      emissive: 0x3b82f6,
+      emissiveIntensity: 0.55,
+      roughness: 0.4,
+      side: THREE.DoubleSide,
+      vertexColors: true,
+    });
+    const nightBloomMatrices: THREE.Matrix4[] = [];
+    for (let i = 0; i < CONFIG.PROPS.NIGHT_BLOOM_COUNT; i += 1) {
+      const a = floraRng() * Math.PI * 2;
+      let nx = 0;
+      let nz = 0;
+      if (i % 3 === 0) {
+        const r = 3 + floraRng() * CONFIG.ISLAND.MUSHROOM.RADIUS * 1.15;
+        nx = CONFIG.ISLAND.MUSHROOM.CX + Math.cos(a) * r;
+        nz = CONFIG.ISLAND.MUSHROOM.CZ + Math.sin(a) * r;
+      } else if (i % 3 === 1) {
+        const r = 3 + floraRng() * 16;
+        nx = CONFIG.ISLAND.RUINS.CX + Math.cos(a) * r;
+        nz = CONFIG.ISLAND.RUINS.CZ + Math.sin(a) * r;
+      } else {
+        const r = (0.2 + Math.sqrt(floraRng()) * 0.65) * CONFIG.WORLD.ISLAND_RX;
+        nx = Math.cos(a) * r;
+        nz = Math.sin(a) * (r * (CONFIG.WORLD.ISLAND_RZ / CONFIG.WORLD.ISLAND_RX));
+      }
+      const ny = groundHeightAt(nx, nz, world);
+      if (ny < 0.9 || ny > 4.2) continue;
+      dummy.position.set(nx, ny - 0.03, nz);
+      dummy.rotation.set(0, floraRng() * Math.PI * 2, 0);
+      dummy.scale.setScalar(0.85 + floraRng() * 0.6);
+      dummy.updateMatrix();
+      nightBloomMatrices.push(dummy.matrix.clone());
+    }
+    if (nightBloomMatrices.length > 0) {
+      const nbInst = new THREE.InstancedMesh(nightBloomGeo, nightBloomMat, nightBloomMatrices.length);
+      nightBloomMatrices.forEach((m, idx) => nbInst.setMatrixAt(idx, m));
+      nbInst.instanceMatrix.needsUpdate = true;
+      nbInst.computeBoundingSphere();
+      islandGroup.add(nbInst);
+    }
+    islandDisposables.push(nightBloomMat, nightBloomGeo);
+
     // 10. COASTAL REEDS, MINI GLOWING MUSHROOMS & BEACH PEBBLES
     const reedGeo = buildCoastalReedGeometry();
     const reedMat = new THREE.MeshStandardMaterial({
@@ -5229,8 +5733,76 @@ export function createThreeIslandGame(
     }
   };
 
+  let compassPinMode: CompassPinMode = 'auto';
+  let compassEmitTimer = 0;
+  let lastCompassSignature = '';
+
+  const emitCompass = (force = false) => {
+    if (!callbacks.onCompassUpdate) return;
+    const boatPad = worldData.buildPads.find((p) => p.id === 'boat');
+    const southFishing = worldData.fishingSpots[0];
+
+    let threatActor: {
+      x: number;
+      z: number;
+      distanceM: number;
+      labelFa: string;
+      isStalker: boolean;
+    } | null = null;
+    for (const actor of survivalState.wildlife.actors) {
+      if (!actor.visible || actor.respawnTimer > 0) continue;
+      const spec = getAnimalSpecies(actor.speciesId);
+      if (!spec) continue;
+      const isStalker = spec.id === 'masked_stalker';
+      if (!isHostilePredatorActor(actor)) continue;
+      if (isStalker && actor.stealthHidden && actor.attackState === 'idle') continue;
+      const dist = Math.hypot(actor.x - playerState.x, actor.z - playerState.z);
+      if (dist > 36) continue;
+      if (
+        !threatActor ||
+        (isStalker && !threatActor.isStalker) ||
+        (isStalker === threatActor.isStalker && dist < threatActor.distanceM)
+      ) {
+        threatActor = {
+          x: actor.x,
+          z: actor.z,
+          distanceM: dist,
+          labelFa: spec.nameFa,
+          isStalker,
+        };
+      }
+    }
+
+    const snap = computeCompassSnapshot({
+      playerX: playerState.x,
+      playerZ: playerState.z,
+      playerYaw: playerState.yaw,
+      pinMode: compassPinMode,
+      boatX: boatPad?.x,
+      boatZ: boatPad?.z,
+      fishingX: southFishing?.x,
+      fishingZ: southFishing?.z,
+      isNight: survivalState.isNight,
+      nearCampfire: survivalState.nearCampfire,
+      energy: survivalState.energy,
+      fireLevel: survivalState.fireLevel,
+      playerLevel: survivalState.playerLevel,
+      boatBuilt: survivalState.buildings.boat,
+      bonesFound: survivalState.inspectedBones.length,
+      bonesTotal: survivalState.ancientBoneSites.length,
+      templeRelicClaimed: survivalState.templeRelicClaimed,
+      threatActor,
+    });
+
+    const sig = `${snap.headingDeg}|${snap.pinMode}|${snap.activeTarget.id}:${snap.activeTarget.bearingDeg}:${snap.activeTarget.distanceM}|${snap.threat ? `${snap.threat.bearingDeg}:${snap.threat.distanceM}:${snap.threat.isStalker}` : 'none'}`;
+    if (!force && sig === lastCompassSignature) return;
+    lastCompassSignature = sig;
+    callbacks.onCompassUpdate(snap);
+  };
+
   const emitHud = (biome: BiomeId = currentBiome) => {
     callbacks.onHudUpdate(getSurvivalHudView(survivalState, biome));
+    emitCompass(true);
   };
 
   const resetPlayerToSpawn = () => {
@@ -5380,7 +5952,10 @@ export function createThreeIslandGame(
       eventParam === 'autumn_breeze' ||
       eventParam === 'winter_frost' ||
       eventParam === 'earthquake' ||
-      eventParam === 'lightning_storm'
+      eventParam === 'lightning_storm' ||
+      eventParam === 'cyclone' ||
+      eventParam === 'blood_moon' ||
+      eventParam === 'solar_flare'
     ) {
       triggerWorldEvent(survivalState, eventParam, true);
       if (eventParam === 'low_tide') {
@@ -6258,13 +6833,28 @@ export function createThreeIslandGame(
     const skyHor = skyHorNight.clone().lerp(skyHorDay, dayAmount).lerp(skyHorDusk, twilightAmount * 0.92);
 
     const isRain = survivalState.weather === 'rain';
-    const isStorm = survivalState.weather === 'storm' || survivalState.activeEvent === 'lightning_storm';
+    const isStorm =
+      survivalState.weather === 'storm' ||
+      survivalState.activeEvent === 'lightning_storm' ||
+      survivalState.activeEvent === 'cyclone';
     const isPrecipitation = isRain || isStorm;
     const isFog = survivalState.weather === 'fog';
     const isVolcanoActive =
       survivalState.activeEvent === 'volcano_eruption' && survivalState.eventPhase === 'active';
+    const isCycloneActive = survivalState.activeEvent === 'cyclone';
+    const isBloodMoonActive = survivalState.activeEvent === 'blood_moon';
+    const isSolarFlareActive = survivalState.activeEvent === 'solar_flare';
 
-    if (isStorm) {
+    if (isBloodMoonActive) {
+      skyTop.lerp(new THREE.Color(0x280710), 0.86);
+      skyHor.lerp(new THREE.Color(0x881426), 0.82);
+    } else if (isSolarFlareActive) {
+      skyTop.lerp(new THREE.Color(0xb84c14), 0.65);
+      skyHor.lerp(new THREE.Color(0xffaa38), 0.72);
+    } else if (isCycloneActive) {
+      skyTop.lerp(new THREE.Color(0x162938), 0.84);
+      skyHor.lerp(new THREE.Color(0x3a6478), 0.82);
+    } else if (isStorm) {
       skyTop.lerp(new THREE.Color(0x192336), 0.82);
       skyHor.lerp(new THREE.Color(0x3a4b61), 0.82);
       nextLightningTimer -= dt;
@@ -6293,37 +6883,53 @@ export function createThreeIslandGame(
     skyDome.mat.uniforms.topColor.value.copy(skyTop);
     skyDome.mat.uniforms.horizonColor.value.copy(skyHor);
     skyDome.mat.uniforms.sunDir.value.set(sunHoriz, Math.max(-0.2, sunElev), 0.35).normalize();
-    skyDome.mat.uniforms.starMix.value = nightAmount * (isPrecipitation || isFog ? 0.15 : 1.0);
-    skyDome.mat.uniforms.sunsetMix.value = twilightAmount * (isStorm ? 0.2 : 1.0);
+    skyDome.mat.uniforms.starMix.value = isBloodMoonActive
+      ? 0.85
+      : nightAmount * (isPrecipitation || isFog ? 0.15 : 1.0);
+    skyDome.mat.uniforms.sunsetMix.value = isSolarFlareActive
+      ? 0.95
+      : twilightAmount * (isStorm ? 0.2 : 1.0);
     skyDome.mat.uniforms.uTime.value = elapsedTime;
 
     cloudMat.color
       .setHex(0xffffff)
       .lerp(new THREE.Color(0xffb47a), twilightAmount * 0.85)
       .lerp(new THREE.Color(0x283a59), nightAmount * 0.72)
-      .lerp(new THREE.Color(0x4f5b6b), isStorm ? 0.75 : 0);
+      .lerp(new THREE.Color(0x4f5b6b), isStorm ? 0.75 : 0)
+      .lerp(new THREE.Color(0x8c2838), isBloodMoonActive ? 0.78 : 0);
     gullBodyMat.color
       .setHex(0xfffaf0)
       .lerp(new THREE.Color(0xffcaa0), twilightAmount * 0.65);
 
-    const moonAngle = sunAngle + Math.PI;
+    const moonAngle = isBloodMoonActive ? Math.PI * 0.36 : sunAngle + Math.PI;
     moonOrb.position.set(
-      Math.cos(moonAngle) * 260,
-      Math.sin(moonAngle) * 220,
+      Math.cos(moonAngle) * 240,
+      Math.sin(moonAngle) * 210,
       -90
     );
-    moonOrb.visible = nightAmount > 0.15;
+    moonOrb.visible = isBloodMoonActive || nightAmount > 0.15;
+    if (isBloodMoonActive) {
+      moonOrbMat.color.setHex(0xff2b3a);
+      moonOrb.scale.setScalar(1.42 + Math.sin(elapsedTime * 2.2) * 0.06);
+    } else {
+      moonOrbMat.color.setHex(0xe6f2ff);
+      moonOrb.scale.setScalar(1);
+    }
 
     scene.background = skyHor;
     const targetFogDensity = isFog
       ? 0.0115
-      : isStorm || isVolcanoActive
-        ? 0.0074
-        : isRain
-          ? 0.0054
-          : nightAmount > 0.5
-            ? 0.0042
-            : CONFIG.RENDER.FOG_DENSITY;
+      : isCycloneActive
+        ? 0.0112
+        : isBloodMoonActive
+          ? 0.0098
+          : isStorm || isVolcanoActive
+            ? 0.0074
+            : isRain
+              ? 0.0054
+              : nightAmount > 0.5
+                ? 0.0042
+                : CONFIG.RENDER.FOG_DENSITY;
     const expFog = scene.fog as THREE.FogExp2;
     expFog.color.copy(skyHor);
     expFog.density = THREE.MathUtils.lerp(expFog.density, targetFogDensity, Math.min(1, dt * 1.8));
@@ -6332,39 +6938,61 @@ export function createThreeIslandGame(
     oceanMat.uniforms.uSunDir.value.copy(skyDome.mat.uniforms.sunDir.value);
     oceanMat.uniforms.uSunTint.value
       .setRGB(1.0, 0.97, 0.88)
-      .lerp(new THREE.Color(0xff8e42), twilightAmount * 0.9);
+      .lerp(new THREE.Color(0xff8e42), Math.max(twilightAmount * 0.9, isSolarFlareActive ? 0.85 : 0))
+      .lerp(new THREE.Color(0xff384c), isBloodMoonActive ? 0.85 : 0);
     oceanMat.uniforms.uDeepColor.value
       .setHex(0x05203b)
       .lerp(new THREE.Color(CONFIG.COLORS.SEA_DEEP), dayAmount)
-      .lerp(new THREE.Color(0x28294a), twilightAmount * 0.35);
+      .lerp(new THREE.Color(0x28294a), twilightAmount * 0.35)
+      .lerp(new THREE.Color(0x3a0b16), isBloodMoonActive ? 0.85 : 0);
     oceanMat.uniforms.uShallowColor.value
       .setHex(0x135975)
       .lerp(new THREE.Color(CONFIG.COLORS.SEA_SHALLOW), dayAmount)
-      .lerp(new THREE.Color(0x6e596e), twilightAmount * 0.28);
+      .lerp(new THREE.Color(0x6e596e), twilightAmount * 0.28)
+      .lerp(new THREE.Color(0x7d1e2e), isBloodMoonActive ? 0.82 : 0);
 
-    const weatherDim = isStorm ? 0.52 : isRain ? 0.72 : isFog ? 0.82 : 1.0;
-    scene.environmentIntensity = (0.08 + dayAmount * 0.28) * weatherDim + lightningFlash * 0.35;
-    sunLight.color
-      .setHex(0x7c9eff)
-      .lerp(new THREE.Color(0xfff1d4), dayAmount)
-      .lerp(new THREE.Color(0xff8c42), twilightAmount * 0.85);
-    sunLight.intensity = (0.26 + dayAmount * 1.66) * weatherDim + lightningFlash * 2.4;
-    hemiLight.color
-      .setHex(0x284378)
-      .lerp(new THREE.Color(0xdef5ff), dayAmount)
-      .lerp(new THREE.Color(0xd17fb8), twilightAmount * 0.55);
-    hemiLight.groundColor
-      .setHex(0x192830)
-      .lerp(new THREE.Color(0x769a5c), dayAmount)
-      .lerp(new THREE.Color(0x8c6342), twilightAmount * 0.45);
-    hemiLight.intensity = (0.26 + dayAmount * 0.64) * weatherDim;
-    fillLight.color.setHex(0xa3e2ff).lerp(new THREE.Color(0xb874e8), twilightAmount * 0.65);
-    fillLight.intensity = 0.09 + dayAmount * 0.31 + twilightAmount * 0.14;
+    const weatherDim = isCycloneActive ? 0.44 : isStorm ? 0.52 : isRain ? 0.72 : isFog ? 0.82 : 1.0;
+    if (isBloodMoonActive) {
+      scene.environmentIntensity = 0.16;
+      sunLight.color.setHex(0xff3b4d);
+      sunLight.intensity = 0.88 + Math.sin(elapsedTime * 2.5) * 0.08;
+      hemiLight.color.setHex(0x9c1e34);
+      hemiLight.groundColor.setHex(0x3b121b);
+      hemiLight.intensity = 0.52;
+      fillLight.color.setHex(0xc92642);
+      fillLight.intensity = 0.32;
+    } else {
+      scene.environmentIntensity = (0.1 + dayAmount * 0.32) * weatherDim + lightningFlash * 0.35;
+      sunLight.color
+        .setHex(0x7c9eff)
+        .lerp(new THREE.Color(0xfff1d4), dayAmount)
+        .lerp(new THREE.Color(0xff8c42), Math.max(twilightAmount * 0.85, isSolarFlareActive ? 0.8 : 0))
+        .lerp(new THREE.Color(0x7ca2b8), isCycloneActive ? 0.72 : 0);
+      sunLight.intensity =
+        ((isSolarFlareActive ? 2.15 : 0.28 + dayAmount * 1.72) * weatherDim) + lightningFlash * 2.4;
+      hemiLight.color
+        .setHex(0x284378)
+        .lerp(new THREE.Color(0xdef5ff), dayAmount)
+        .lerp(new THREE.Color(0xd17fb8), twilightAmount * 0.55)
+        .lerp(new THREE.Color(0x52738a), isCycloneActive ? 0.7 : 0);
+      hemiLight.groundColor
+        .setHex(0x192830)
+        .lerp(new THREE.Color(0x769a5c), dayAmount)
+        .lerp(new THREE.Color(0x8c6342), twilightAmount * 0.45);
+      hemiLight.intensity = (0.28 + dayAmount * 0.64) * weatherDim;
+      fillLight.color.setHex(0xa3e2ff).lerp(new THREE.Color(0xb874e8), twilightAmount * 0.65);
+      fillLight.intensity = 0.1 + dayAmount * 0.32 + twilightAmount * 0.14;
+    }
 
-    // Dusk / Early-Night Golden Fireflies drifting over the jungle
-    const fireflyWeight = THREE.MathUtils.clamp(twilightAmount * 0.9 + nightAmount * 0.5, 0, 1);
+    // Dusk / Early-Night Golden Fireflies (and crimson embers during Blood Moon)
+    const fireflyWeight = THREE.MathUtils.clamp(
+      twilightAmount * 0.9 + nightAmount * 0.5 + (isBloodMoonActive ? 0.8 : 0),
+      0,
+      1
+    );
     duskFireflyInst.visible = fireflyWeight > 0.15 && !isStorm;
     if (duskFireflyInst.visible) {
+      duskFireflyMat.color.setHex(isBloodMoonActive ? 0xff4252 : 0xffd166);
       duskFireflyMat.opacity = fireflyWeight * 0.88;
       for (let i = 0; i < duskFireflyCount; i += 1) {
         const fs = duskFireflySeeds[i];
@@ -6381,6 +7009,26 @@ export function createThreeIslandGame(
         duskFireflyInst.setMatrixAt(i, seasonDummy.matrix);
       }
       duskFireflyInst.instanceMatrix.needsUpdate = true;
+    }
+
+    // Clear Daytime Sunlit Forest Pollen Motes
+    const showPollen = dayAmount > 0.35 && !isPrecipitation && !isBloodMoonActive;
+    sunPollenInst.visible = showPollen;
+    if (showPollen) {
+      sunPollenMat.opacity = 0.52 * dayAmount;
+      for (let i = 0; i < sunPollenCount; i += 1) {
+        const sp = sunPollenSeeds[i];
+        const px = playerState.x + sp.ox + Math.sin(elapsedTime * sp.spd + sp.ph) * 1.6;
+        const pz = playerState.z + sp.oz + Math.cos(elapsedTime * sp.spd * 0.85 + sp.ph) * 1.6;
+        const gy = Math.max(0.5, groundHeightAt(px, pz, worldData));
+        const py = gy + sp.y + Math.sin(elapsedTime * 1.4 + sp.ph) * 0.4;
+        seasonDummy.position.set(px, py, pz);
+        seasonDummy.rotation.set(0, 0, 0);
+        seasonDummy.scale.setScalar(0.75 + 0.35 * Math.sin(elapsedTime * 2.5 + sp.ph));
+        seasonDummy.updateMatrix();
+        sunPollenInst.setMatrixAt(i, seasonDummy.matrix);
+      }
+      sunPollenInst.instanceMatrix.needsUpdate = true;
     }
 
     // Tsunami Advancing 3D Wave Wall + Volcano Eruption Ash Plume
@@ -6494,8 +7142,11 @@ export function createThreeIslandGame(
       survivalState.activeEvent === 'tsunami' ||
       survivalState.activeEvent === 'volcano_eruption' ||
       survivalState.activeEvent === 'earthquake' ||
-      survivalState.activeEvent === 'lightning_storm'
-        ? 0.55
+      survivalState.activeEvent === 'lightning_storm' ||
+      survivalState.activeEvent === 'cyclone' ||
+      survivalState.activeEvent === 'blood_moon' ||
+      survivalState.activeEvent === 'solar_flare'
+        ? 0.58
         : 0;
     const predDanger =
       activePredThreat || survivalState.predatorAlert
@@ -6687,11 +7338,10 @@ export function createThreeIslandGame(
       }
     };
     applyWeaponGlow(survivor.toolMats.axe, survivalState.weaponLevels.axe, 0x3bf572);
-    applyWeaponGlow(
-      survivor.toolMats.spear,
-      survivalState.weaponLevels.spear,
-      survivalState.hasFireSpear ? 0xff5a1f : 0x42e3ff
-    );
+    applyWeaponGlow(survivor.toolMats.spear, survivalState.weaponLevels.spear, 0x42e3ff);
+    survivor.toolMats.fireSpear.emissive.setHex(0xff5a1f);
+    survivor.toolMats.fireSpear.emissiveIntensity =
+      0.48 + Math.max(0, survivalState.weaponLevels.spear - 1) * 0.25 + Math.sin(elapsedTime * 6) * 0.14;
     applyWeaponGlow(survivor.toolMats.bow, survivalState.weaponLevels.bow, 0x9eff3d);
     applyWeaponGlow(survivor.toolMats.hammer, survivalState.weaponLevels.hammer, 0xffc833);
 
@@ -6850,15 +7500,26 @@ export function createThreeIslandGame(
         }
       }
 
-      // Crosswind gusts pushing explorer during active Lightning Storm
-      if (survivalState.activeEvent === 'lightning_storm' && survivalState.eventPhase === 'active') {
+      // Crosswind gusts pushing explorer during active Lightning Storm or Cyclone
+      if (
+        (survivalState.activeEvent === 'lightning_storm' || survivalState.activeEvent === 'cyclone') &&
+        survivalState.eventPhase === 'active'
+      ) {
+        const isCycloneGust = survivalState.activeEvent === 'cyclone';
+        const gustAngle = isCycloneGust ? elapsedTime * 1.45 : elapsedTime * 0.5;
+        const windX = isCycloneGust
+          ? Math.cos(gustAngle) * 0.52
+          : 0.32 + Math.sin(elapsedTime * 1.9) * 0.14;
+        const windZ = isCycloneGust
+          ? Math.sin(gustAngle) * 0.52
+          : 0.18 + Math.cos(elapsedTime * 1.5) * 0.1;
         const windPos = stepPlayerPhysics(
           { x: playerState.x, z: playerState.z },
-          0.32 + Math.sin(elapsedTime * 1.9) * 0.14,
-          0.18 + Math.cos(elapsedTime * 1.5) * 0.1,
+          windX,
+          windZ,
           dt,
           worldData,
-          0.42,
+          isCycloneGust ? 0.62 : 0.42,
           survivalState.seaLevelOffset
         );
         playerState.x = windPos.x;
@@ -6877,7 +7538,7 @@ export function createThreeIslandGame(
         nextPos.isSwimming
       );
 
-      // Update Localized Hazard Warning Rings & Falling Projectiles
+      // Update Localized Hazard Warning Rings, Whirlwinds & Falling Projectiles
       for (let i = 0; i < hazardVisPool.length; i += 1) {
         const hv = hazardVisPool[i];
         const hz = survivalState.hazardImpacts[i];
@@ -6885,23 +7546,28 @@ export function createThreeIslandGame(
           hv.ring.visible = false;
           hv.disc.visible = false;
           hv.proj.visible = false;
+          hv.whirlwind.visible = false;
           continue;
         }
         const hy = Math.max(survivalState.seaLevelOffset + 0.06, groundHeightAt(hz.x, hz.z, worldData) + 0.08);
         const prog = 1 - Math.max(0, hz.delayTimer) / Math.max(0.1, hz.maxDelay);
+        const isSolarMeteor = hz.kind === 'meteor' && survivalState.activeEvent === 'solar_flare';
         const colorHex =
           hz.kind === 'lightning'
             ? 0x62f6ff
-            : hz.kind === 'meteor'
-              ? 0xc27aff
-              : hz.kind === 'boulder'
-                ? 0xc98a4b
-                : hz.kind === 'whirlwind'
-                  ? 0x76e0ff
-                  : 0xff451a;
+            : isSolarMeteor
+              ? 0xff7b1c
+              : hz.kind === 'meteor'
+                ? 0xc27aff
+                : hz.kind === 'boulder'
+                  ? 0xc98a4b
+                  : hz.kind === 'whirlwind'
+                    ? 0x7ceeff
+                    : 0xff451a;
         hv.ringMat.color.setHex(colorHex);
         hv.discMat.color.setHex(colorHex);
         hv.projMat.color.setHex(colorHex);
+        hv.whirlwindMat.color.setHex(colorHex);
 
         hv.ring.visible = !hz.resolved;
         hv.disc.visible = !hz.resolved;
@@ -6910,13 +7576,25 @@ export function createThreeIslandGame(
         hv.ring.scale.setScalar(hz.radius);
         hv.disc.scale.setScalar(hz.radius * (0.2 + prog * 0.8));
 
-        if (!hz.resolved && hz.kind !== 'lightning') {
+        if (!hz.resolved && hz.kind === 'whirlwind') {
+          hv.proj.visible = false;
+          hv.whirlwind.visible = true;
+          hv.whirlwind.position.set(hz.x, hy, hz.z);
+          hv.whirlwind.rotation.y = elapsedTime * 11.5 + i;
+          const swirlScale = 0.65 + prog * 0.85;
+          hv.whirlwind.scale.set(swirlScale, 0.75 + prog * 0.7, swirlScale);
+          hv.whirlwindMat.opacity = 0.38 + prog * 0.36;
+        } else if (!hz.resolved && hz.kind !== 'lightning') {
+          hv.whirlwind.visible = false;
           hv.proj.visible = true;
           hv.proj.position.set(hz.x, hy + (1 - prog) * 22, hz.z);
           hv.proj.rotation.set(elapsedTime * 5.2, elapsedTime * 4.1, 0);
-          hv.proj.scale.setScalar(hz.kind === 'boulder' ? 1.45 + prog * 0.65 : 1.05 + prog * 0.55);
+          hv.proj.scale.setScalar(
+            hz.kind === 'boulder' ? 1.45 + prog * 0.65 : isSolarMeteor ? 1.35 + prog * 0.7 : 1.05 + prog * 0.55
+          );
         } else {
           hv.proj.visible = false;
+          hv.whirlwind.visible = false;
         }
       }
 
@@ -7578,7 +8256,7 @@ export function createThreeIslandGame(
         if (actor.attackState === 'windup') {
           nextWindupIds.add(actor.id);
           if (!prevWindupIds.has(actor.id)) {
-            soundEngine.playPredatorGrowl();
+            soundEngine.playPredatorGrowl(spec.archetype === 'stalker');
           }
           if (predRingIdx < predWarnPool.length) {
             const wr = predWarnPool[predRingIdx];
@@ -7639,7 +8317,13 @@ export function createThreeIslandGame(
           }
 
           if (rig.headGroup) {
-            if ((actor.pauseTimer ?? 0) > 0 && !spec.aquatic && !spec.flying) {
+            if (spec.archetype === 'stalker') {
+              // Unsettling twitchy bone-mask head tilt when stalking or lunging
+              const twitch = actor.stealthHidden ? 0 : Math.sin(elapsedTime * 8.5 + actor.phase) * 0.16;
+              rig.headGroup.rotation.x = actor.attackState === 'windup' ? -0.18 : 0.08;
+              rig.headGroup.rotation.y = Math.cos(actor.phase * 1.4) * 0.18 + turnLean * 0.45;
+              rig.headGroup.rotation.z = twitch;
+            } else if ((actor.pauseTimer ?? 0) > 0 && !spec.aquatic && !spec.flying) {
               // Grazing / curious sniff pause animation
               rig.headGroup.rotation.x = 0.24 + Math.sin(elapsedTime * 4.8 + actor.phase) * 0.14;
               rig.headGroup.rotation.y = Math.sin(elapsedTime * 2.1 + actor.phase) * 0.22;
@@ -7654,8 +8338,16 @@ export function createThreeIslandGame(
             rig.tailGroup.rotation.y = Math.sin(actor.phase * (spec.aquatic ? 5.2 : 3.4)) * (spec.aquatic ? 0.46 : 0.32);
           }
           if (rig.haloGroup) {
-            rig.haloGroup.rotation.y += dt * 1.6;
-            rig.haloGroup.position.y = 1.32 + Math.sin(elapsedTime * 2.8 + actor.phase) * 0.08;
+            if (spec.archetype === 'stalker') {
+              rig.haloGroup.visible = !actor.stealthHidden;
+              rig.haloGroup.position.y = 0.05;
+              const auraPulse = 1 + Math.sin(elapsedTime * 6.2 + actor.phase) * 0.18;
+              rig.haloGroup.scale.setScalar(actor.attackState === 'windup' ? auraPulse * 1.28 : auraPulse);
+              rig.haloGroup.rotation.y -= dt * 2.4;
+            } else {
+              rig.haloGroup.rotation.y += dt * 1.6;
+              rig.haloGroup.position.y = 1.32 + Math.sin(elapsedTime * 2.8 + actor.phase) * 0.08;
+            }
           }
 
           if (spec.archetype === 'serpent') {
@@ -7713,6 +8405,27 @@ export function createThreeIslandGame(
                 rig.tailGroup.rotation.x = isGliding ? -0.12 : 0.06;
               }
               rig.bodyGroup.position.y = isGliding ? 0.02 : -strokeRaw * 0.055;
+            }
+          } else if (spec.archetype === 'stalker') {
+            if (actor.stealthHidden) {
+              // Crouched low in shadow foliage until explorer approaches
+              rig.bodyGroup.scale.set(1.12, 0.38, 1.12);
+              rig.bodyGroup.position.y = -0.26 + Math.sin(elapsedTime * 3.2 + actor.phase) * 0.01;
+              rig.bodyGroup.rotation.x = 0.3;
+              if (rig.clawL) rig.clawL.rotation.x = 0.95;
+              if (rig.clawR) rig.clawR.rotation.x = 1.05;
+            } else if (actor.attackState === 'windup') {
+              if (rig.clawL) rig.clawL.rotation.x = -0.82;
+              if (rig.clawR) rig.clawR.rotation.x = -1.72;
+              rig.bodyGroup.position.y = 0.05;
+            } else if (actor.attackState === 'strike') {
+              if (rig.clawL) rig.clawL.rotation.x = 0.52;
+              if (rig.clawR) rig.clawR.rotation.x = 1.12;
+              rig.bodyGroup.position.y = 0.08;
+            } else {
+              rig.bodyGroup.position.y = isMoving ? Math.abs(Math.sin(actor.phase * 2.6)) * 0.09 : Math.sin(elapsedTime * 2.4 + actor.phase) * 0.015;
+              if (rig.clawL) rig.clawL.rotation.x = isMoving ? -stride * 0.55 : 0.14;
+              if (rig.clawR) rig.clawR.rotation.x = isMoving ? stride * 0.4 - 0.35 : -0.28;
             }
           } else {
             rig.bodyGroup.position.y = isMoving ? Math.abs(Math.sin(actor.phase * 2.4)) * 0.065 : Math.sin(elapsedTime * 2.8 + actor.phase) * 0.012;
@@ -7901,6 +8614,12 @@ export function createThreeIslandGame(
       if (nextBiome !== currentBiome || survivalRes.hudChanged) {
         currentBiome = nextBiome;
         emitHud(nextBiome);
+      } else {
+        compassEmitTimer += dt;
+        if (compassEmitTimer >= 0.14) {
+          compassEmitTimer = 0;
+          emitCompass(false);
+        }
       }
       const currentOutcome = survivalState.gameOutcome as GameOutcome;
       if (currentOutcome !== lastNotifiedOutcome) {
@@ -8952,8 +9671,7 @@ export function createThreeIslandGame(
       }
       if (
         survivalState.focusedTarget?.kind === 'boat_voyage' &&
-        survivalState.buildings.boat &&
-        survivalState.playerLevel >= CONFIG.SURVIVAL.VICTORY_MIN_LEVEL
+        isBoatVictoryReady(survivalState)
       ) {
         startEndingCutscene();
         return;
@@ -9030,9 +9748,9 @@ export function createThreeIslandGame(
               : lv === 4
                 ? 'آتش سطح ۴: چکش توفان باز شد + ۱.۵ برابر تجربه!'
                 : lv === 5
-                  ? 'آتش سطح ۵: ساخت قایق چوبی کنار کمپ باز شد!'
-                  : lv === 7
-                    ? 'آتش سطح ۷: شعله باستانی (+۷۵٪ تجربه)!'
+                  ? 'آتش سطح ۵: شعله ابدی و گرمای برتر کمپ!'
+                  : lv === CONFIG.SURVIVAL.BOAT_MIN_FIRE_LEVEL
+                    ? 'آتش سطح ۷: شعله باستانی (+۷۵٪ تجربه) و باز شدن ساخت کشتی نجات!'
                     : lv === CONFIG.SURVIVAL.MAX_FIRE_LEVEL
                       ? 'آتش به اوج اسطوره‌ای سطح ۱۰ رسید!'
                       : `شعله کمپ به سطح ${toPersianDigits(lv)} ارتقا یافت!`;
@@ -9097,13 +9815,17 @@ export function createThreeIslandGame(
       return res;
     },
     triggerVictoryVoyage: () => {
-      const ready =
-        survivalState.buildings.boat &&
-        survivalState.playerLevel >= CONFIG.SURVIVAL.VICTORY_MIN_LEVEL;
+      const ready = isBoatVictoryReady(survivalState);
       if (ready) {
         startEndingCutscene();
       }
       return ready;
+    },
+    cycleCompassPin: () => {
+      compassPinMode = cycleCompassPinMode(compassPinMode);
+      soundEngine.playClick();
+      emitCompass(true);
+      return compassPinMode;
     },
     setWildlifeDifficulty: (difficulty: WildlifeDifficulty) => {
       currentWildlifeDifficulty = difficulty;

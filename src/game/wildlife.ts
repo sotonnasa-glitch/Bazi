@@ -15,7 +15,8 @@ export type AnimalBodyArchetype =
   | 'scorpion'
   | 'starfish'
   | 'golem'
-  | 'butterfly';
+  | 'butterfly'
+  | 'stalker';
 
 export interface AnimalSpeciesSpec {
   id: string;
@@ -582,10 +583,27 @@ export const ANIMAL_SPECIES: AnimalSpeciesSpec[] = [
     meatYield: 2,
     huntDuration: 0.85,
   },
+  {
+    id: 'masked_stalker',
+    nameFa: 'کمین‌گر نقاب‌دار جزیره',
+    category: 'strange',
+    archetype: 'stalker',
+    habitatFa: 'سراسر جزیره (پنهان در روز و شب)',
+    homeBiome: 'center',
+    speed: 3.35,
+    scale: 1.08,
+    primaryColor: 0x264e2c,
+    secondaryColor: 0x6b4226,
+    accentColor: 0xffb703,
+    huntable: true,
+    meatYield: 2,
+    huntDuration: 0.9,
+    requiresSpear: false,
+  },
 ];
 
 export function getSpeciesMaxHp(speciesId: string): number {
-  if (speciesId === 'pirate_crab') {
+  if (speciesId === 'pirate_crab' || speciesId === 'masked_stalker') {
     return 5;
   }
   if (speciesId === 'black_panther' || speciesId === 'night_wolf') {
@@ -667,6 +685,7 @@ export interface AnimalActorState {
   turnBank?: number;
   flyPitch?: number;
   emergeAlpha?: number;
+  stealthHidden?: boolean;
   hp?: number;
   maxHp?: number;
 }
@@ -752,19 +771,36 @@ export function createWildlifeState(world: IslandWorldData, seed: string): Wildl
   };
 
   for (const spec of ANIMAL_SPECIES) {
-    // Spawn 2 instances for most common species, 3 for beach crabs/fish, 1-2 for strange bosses
+    // Spawn 2 instances for most common species, 3 for beach crabs/fish, 6 for all-island masked stalkers
     const count =
-      spec.id === 'red_crab' || spec.id === 'coral_fish' || spec.id === 'rabbit'
-        ? 3
-        : spec.category === 'strange'
-          ? 2
-          : 2;
+      spec.id === 'masked_stalker'
+        ? 6
+        : spec.id === 'red_crab' || spec.id === 'coral_fish' || spec.id === 'rabbit'
+          ? 3
+          : spec.category === 'strange'
+            ? 2
+            : 2;
 
     for (let copy = 0; copy < count; copy += 1) {
       let pt = { x: 0, y: 1.9, z: 0 };
       let roamRadius = 11;
 
-      if (spec.homeBiome === 'beach') {
+      if (spec.id === 'masked_stalker') {
+        roamRadius = 15.5;
+        if (copy === 0) {
+          pt = pickLandPointNear(26, 12, 4.5, 11.5, 1.1, 4.5);
+        } else if (copy === 1) {
+          pt = pickLandPointNear(RUINS.CX, RUINS.CZ, 4.5, 12.5, 1.8, 4.6);
+        } else if (copy === 2) {
+          pt = pickLandPointNear(VOLCANO.CX, VOLCANO.CZ, 7.5, 16.0, 2.0, 6.2);
+        } else if (copy === 3) {
+          pt = pickLandPointNear(MUSHROOM.CX, MUSHROOM.CZ, 4.0, 13.5, 1.1, 3.8);
+        } else if (copy === 4) {
+          pt = pickLandPointNear(SHIPWRECK.HULL_CX, SHIPWRECK.HULL_CZ, 5.5, 13.5, 0.4, 2.8);
+        } else {
+          pt = pickLandPointNear(SPRING.CX, SPRING.CZ, 5.5, 12.5, 0.9, 3.6);
+        }
+      } else if (spec.homeBiome === 'beach') {
         pt = pickBeachPoint();
         roamRadius = 7.5;
       } else if (spec.homeBiome === 'ocean') {
@@ -826,7 +862,8 @@ export function createWildlifeState(world: IslandWorldData, seed: string): Wildl
         pauseTimer: 0,
         turnBank: 0,
         flyPitch: 0,
-        emergeAlpha: spec.category === 'night_predator' ? 0 : 1,
+        emergeAlpha: spec.category === 'night_predator' ? 0 : spec.id === 'masked_stalker' ? 0.55 : 1,
+        stealthHidden: spec.id === 'masked_stalker',
         hp: maxHp,
         maxHp,
       });
@@ -849,6 +886,7 @@ export function getAnimalSpecies(speciesId: string): AnimalSpeciesSpec | undefin
 export function isHostilePredatorActor(actor: AnimalActorState): boolean {
   return (
     actor.category === 'night_predator' ||
+    actor.speciesId === 'masked_stalker' ||
     actor.speciesId === 'venomous_snake' ||
     actor.speciesId === 'jungle_cobra' ||
     actor.speciesId === 'pirate_crab' ||
@@ -924,7 +962,8 @@ export function stepWildlifeSystem(
   activeHuntActorId: string | null = null,
   torchActive = false,
   timeOfDay?: number,
-  phase?: DayPhase
+  phase?: DayPhase,
+  bloodMoonActive = false
 ): WildlifeStepResult {
   if (dt <= 0) {
     return { discoveredNew: [], predatorNearby: false, ambushEnergyLoss: 0, predatorStrikes: [] };
@@ -1000,7 +1039,8 @@ export function stepWildlifeSystem(
             : hy;
         actor.hidden = false;
         actor.visible = true;
-        actor.emergeAlpha = 1;
+        actor.stealthHidden = spec.id === 'masked_stalker';
+        actor.emergeAlpha = spec.id === 'masked_stalker' ? 0.55 : 1;
         actor.attackState = 'idle';
         actor.attackTimer = 0;
         actor.enraged = false;
@@ -1060,7 +1100,12 @@ export function stepWildlifeSystem(
         actor.emergeAlpha = Math.min(1, (actor.emergeAlpha ?? 1) + dt * 0.85);
       }
     } else if (actor.category === 'night_predator') {
-      if (!hasClock) {
+      if (bloodMoonActive) {
+        actor.sleeping = false;
+        actor.hidden = false;
+        actor.visible = true;
+        actor.emergeAlpha = Math.min(1, (actor.emergeAlpha ?? 0.3) + dt * 1.4);
+      } else if (!hasClock) {
         if (!isNight) {
           actor.sleeping = true;
           actor.hidden = true;
@@ -1133,6 +1178,19 @@ export function stepWildlifeSystem(
       discoveredNew.push(actor.speciesId);
     }
 
+    const isMaskedStalker = actor.speciesId === 'masked_stalker';
+    if (isMaskedStalker) {
+      const revealRadius = bloodMoonActive ? 15.5 : 9.5;
+      const revealed = Boolean(actor.enraged) || actor.attackState !== 'idle' || distToPlayer <= revealRadius;
+      if (revealed) {
+        actor.stealthHidden = false;
+        actor.emergeAlpha = Math.min(1, (actor.emergeAlpha ?? 0.55) + dt * 3.8);
+      } else if (distToPlayer > revealRadius + 3.0) {
+        actor.stealthHidden = true;
+        actor.emergeAlpha = Math.max(0.48, (actor.emergeAlpha ?? 0.55) - dt * 1.4);
+      }
+    }
+
     const speedMag = Math.hypot(actor.vx, actor.vz);
     actor.decisionTimer -= dt;
     actor.phase += dt * (1.8 + speedMag * 1.9);
@@ -1153,6 +1211,7 @@ export function stepWildlifeSystem(
       actor.category === 'night_predator' && (actor.emergeAlpha ?? 1) < 0.9 && !actor.enraged;
     const isAggressiveHostile =
       (actor.category === 'night_predator' && !isEmergingPredator) ||
+      (isMaskedStalker && !torchActive && (Boolean(actor.enraged) || ((distToPlayer <= (bloodMoonActive ? 17.5 : 12.5)) && !protectedByCamp))) ||
       (isVenomousSnake && !torchActive && (Boolean(actor.enraged) || (distToPlayer < 5.8 && !protectedByCamp))) ||
       (isCobra && !torchActive && (Boolean(actor.enraged) || (distToPlayer < 4.2 && !protectedByCamp))) ||
       (actor.speciesId === 'pirate_crab' && !torchActive && (Boolean(actor.enraged) || (distToPlayer < 6.2 && !protectedByCamp))) ||
@@ -1185,7 +1244,7 @@ export function stepWildlifeSystem(
           const strikeDamage =
             actor.speciesId === 'black_panther' || actor.speciesId === 'pirate_crab'
               ? 22
-              : actor.speciesId === 'night_wolf' || actor.speciesId === 'hyena'
+              : actor.speciesId === 'night_wolf' || actor.speciesId === 'hyena' || isMaskedStalker
                 ? 18
                 : actor.speciesId === 'scorpion'
                   ? 17
@@ -1207,7 +1266,7 @@ export function stepWildlifeSystem(
             actor.speciesId === 'pirate_crab' ||
             actor.speciesId === 'night_wolf'
               ? 10.2
-              : actor.speciesId === 'boar'
+              : isMaskedStalker || actor.speciesId === 'boar'
                 ? 9.0
                 : 6.8;
           ambushEnergyLoss += strikeDamage;
@@ -1244,10 +1303,11 @@ export function stepWildlifeSystem(
     } else if (isAggressiveHostile) {
       const distToCamp = Math.hypot(actor.x - camp.CX, actor.z - camp.CZ);
       const playerSafe =
-        (actor.category === 'night_predator' && (protectedByCamp || (hasFireSpear && nearCampfire))) ||
+        ((actor.category === 'night_predator' || isMaskedStalker) &&
+          (protectedByCamp || (hasFireSpear && nearCampfire))) ||
         torchActive;
-      if (actor.category === 'night_predator' && fireLit && distToCamp < wardRadius + 1.5) {
-        // Lit campfire scares predators away from camp!
+      if ((actor.category === 'night_predator' || isMaskedStalker) && fireLit && distToCamp < wardRadius + 1.8) {
+        // Lit campfire scares ambushers & predators away from camp!
         const awayAngle = Math.atan2(actor.z - camp.CZ, actor.x - camp.CX);
         desiredVx = Math.cos(awayAngle) * spec.speed;
         desiredVz = Math.sin(awayAngle) * spec.speed;
@@ -1256,7 +1316,7 @@ export function stepWildlifeSystem(
         if (distToPlayer <= 2.05 && actor.attackCooldown <= 0) {
           // Stop in front of player and telegraph visible attack!
           actor.attackState = 'windup';
-          actor.attackTimer = 0.35;
+          actor.attackTimer = isMaskedStalker ? 0.42 : 0.35;
           actor.attackTargetX = playerX;
           actor.attackTargetZ = playerZ;
           desiredVx = 0;
@@ -1271,8 +1331,9 @@ export function stepWildlifeSystem(
           actor.yaw = Math.atan2(playerX - actor.x, playerZ - actor.z);
         } else {
           const chaseAngle = Math.atan2(playerZ - actor.z, playerX - actor.x);
-          desiredVx = Math.cos(chaseAngle) * spec.speed * 1.05;
-          desiredVz = Math.sin(chaseAngle) * spec.speed * 1.05;
+          const chaseMult = bloodMoonActive ? 1.22 : 1.05;
+          desiredVx = Math.cos(chaseAngle) * spec.speed * chaseMult;
+          desiredVz = Math.sin(chaseAngle) * spec.speed * chaseMult;
           velBlendRate = 8.5;
         }
       } else if (actor.decisionTimer <= 0) {
@@ -1282,8 +1343,9 @@ export function stepWildlifeSystem(
         const wobble = (Math.sin(actor.phase * 1.7) - 0.5) * 2.4;
         const distHome = Math.hypot(actor.x - actor.homeX, actor.z - actor.homeZ);
         const angle = distHome > actor.roamRadius ? toHome : toHome + wobble;
-        desiredVx = Math.cos(angle) * spec.speed * 0.65;
-        desiredVz = Math.sin(angle) * spec.speed * 0.65;
+        const roamPace = isMaskedStalker && actor.stealthHidden ? 0.36 : 0.65;
+        desiredVx = Math.cos(angle) * spec.speed * roamPace;
+        desiredVz = Math.sin(angle) * spec.speed * roamPace;
       }
     } else if (spec.flying) {
       // Smooth continuous figure-8 / elliptical thermal soaring (no jerky zig-zags!)

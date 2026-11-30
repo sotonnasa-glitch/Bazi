@@ -1446,42 +1446,90 @@ export function buildTreeStumpGeometry(): THREE.BufferGeometry {
 export function buildAxeToolGeometry(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
 
+  // Curved dark-walnut haft
   const handle = buildTaperedCurveTube(
     [
-      new THREE.Vector3(0, -0.08, 0),
-      new THREE.Vector3(0, 0.25, 0.03),
-      new THREE.Vector3(0, 0.58, 0.0),
-      new THREE.Vector3(0, 0.78, -0.04),
+      new THREE.Vector3(0, -0.14, 0.02),
+      new THREE.Vector3(0, 0.16, 0.045),
+      new THREE.Vector3(0, 0.54, 0.0),
+      new THREE.Vector3(0, 0.84, -0.05),
     ],
-    0.042,
+    0.044,
     0.036,
-    8,
+    12,
     8
   );
-  setLinearAttrColors(handle, 0.62, 0.36, 0.16);
+  setLinearAttrColors(handle, 0.48, 0.25, 0.1);
   parts.push(handle);
 
-  const collar = new THREE.SphereGeometry(0.068, 10, 8);
-  collar.scale(0.9, 1.1, 1.35);
-  collar.translate(0, 0.7, -0.02);
-  setLinearAttrColors(collar, 0.35, 0.41, 0.48);
+  // Stitched leather hand grip & brass pommel cap
+  const grip = new THREE.CapsuleGeometry(0.051, 0.22, 5, 8);
+  grip.translate(0, 0.06, 0.034);
+  setLinearAttrColors(grip, 0.28, 0.14, 0.06);
+  parts.push(grip);
+
+  const pommel = new THREE.SphereGeometry(0.056, 9, 8);
+  pommel.scale(1.0, 0.85, 1.15);
+  pommel.translate(0, -0.14, 0.02);
+  setLinearAttrColors(pommel, 0.94, 0.72, 0.22);
+  parts.push(pommel);
+
+  // Forged bronze-iron socket collar & brass lashing band
+  const collar = new THREE.SphereGeometry(0.072, 10, 8);
+  collar.scale(0.88, 1.25, 1.45);
+  collar.translate(0, 0.72, -0.02);
+  setLinearAttrColors(collar, 0.28, 0.34, 0.42);
   parts.push(collar);
 
-  // Curved smooth axe blade (deformed sphere, zero boxes!)
-  const blade = new THREE.SphereGeometry(0.2, 14, 10);
+  const collarBand = new THREE.TorusGeometry(0.055, 0.015, 6, 12);
+  collarBand.rotateX(Math.PI / 2);
+  collarBand.translate(0, 0.62, -0.01);
+  setLinearAttrColors(collarBand, 0.94, 0.74, 0.25);
+  parts.push(collarBand);
+
+  // Honed crescent battle-axe blade with bright silver edge gradient
+  const blade = new THREE.SphereGeometry(0.24, 16, 12);
   const pos = blade.attributes.position;
+  const cols = new Float32Array(pos.count * 3);
+  const c = new THREE.Color();
   for (let i = 0; i < pos.count; i += 1) {
     const x = pos.getX(i);
     const y = pos.getY(i);
     const z = pos.getZ(i);
-    const edgeThin = z > 0 ? Math.max(0.14, 1 - (z / 0.2) * 0.85) : 0.75;
-    const fan = 1 + Math.max(0, z / 0.2) * 0.42;
-    pos.setXYZ(i, x * 0.26 * edgeThin, y * 0.82 * fan, z * 1.28);
+    const zNorm = THREE.MathUtils.clamp((z / 0.24 + 1) * 0.5, 0, 1);
+    const edgeThin = z > 0 ? Math.max(0.11, 1 - (z / 0.24) * 0.88) : 0.76;
+    const fan = 1 + Math.max(0, z / 0.24) * 0.56;
+    const sweep = Math.pow(Math.abs(y) / 0.24, 1.5) * 0.035;
+    pos.setXYZ(i, x * 0.24 * edgeThin, y * 0.86 * fan, z * 1.32 + sweep);
+
+    // Dark forged steel near socket -> gleaming honed edge
+    c.setRGB(
+      THREE.MathUtils.lerp(0.38, 0.95, Math.pow(zNorm, 1.15)),
+      THREE.MathUtils.lerp(0.45, 0.97, Math.pow(zNorm, 1.1)),
+      THREE.MathUtils.lerp(0.54, 1.0, Math.pow(zNorm, 1.05)),
+      THREE.SRGBColorSpace
+    );
+    cols[i * 3] = c.r;
+    cols[i * 3 + 1] = c.g;
+    cols[i * 3 + 2] = c.b;
   }
+  blade.setAttribute('color', new THREE.BufferAttribute(cols, 3));
   blade.computeVertexNormals();
-  blade.translate(0, 0.72, 0.15);
-  setLinearAttrColors(blade, 0.84, 0.9, 0.96);
+  blade.translate(0, 0.74, 0.16);
   parts.push(blade);
+
+  // Rear forged spike & gold inlay stud
+  const backSpike = new THREE.ConeGeometry(0.044, 0.16, 7);
+  backSpike.rotateX(-Math.PI / 2);
+  backSpike.translate(0, 0.73, -0.14);
+  setLinearAttrColors(backSpike, 0.68, 0.75, 0.84);
+  parts.push(backSpike);
+
+  const goldInlay = new THREE.SphereGeometry(0.038, 8, 6);
+  goldInlay.scale(0.85, 1.15, 1.15);
+  goldInlay.translate(0, 0.74, 0.11);
+  setLinearAttrColors(goldInlay, 0.98, 0.78, 0.26);
+  parts.push(goldInlay);
 
   return safeMerge(parts, new THREE.CapsuleGeometry(0.04, 0.7, 5, 8));
 }
@@ -1489,16 +1537,27 @@ export function buildAxeToolGeometry(): THREE.BufferGeometry {
 export function buildFishingRodPoleGeometry(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
 
-  const grip = new THREE.CapsuleGeometry(0.046, 0.22, 5, 8);
+  const grip = new THREE.CapsuleGeometry(0.048, 0.24, 5, 8);
   grip.translate(0, 0.08, 0);
-  setLinearAttrColors(grip, 0.45, 0.24, 0.11);
+  setLinearAttrColors(grip, 0.48, 0.26, 0.12);
   parts.push(grip);
 
-  const reel = new THREE.SphereGeometry(0.065, 10, 8);
-  reel.scale(0.85, 1.0, 1.15);
+  const pommel = new THREE.SphereGeometry(0.052, 8, 6);
+  pommel.translate(0, -0.05, 0);
+  setLinearAttrColors(pommel, 0.94, 0.74, 0.24);
+  parts.push(pommel);
+
+  const reel = new THREE.SphereGeometry(0.068, 10, 8);
+  reel.scale(0.88, 1.0, 1.18);
   reel.translate(0, 0.22, 0.055);
-  setLinearAttrColors(reel, 0.92, 0.72, 0.22);
+  setLinearAttrColors(reel, 0.94, 0.74, 0.22);
   parts.push(reel);
+
+  const crank = new THREE.CapsuleGeometry(0.012, 0.065, 3, 5);
+  crank.rotateZ(Math.PI / 2);
+  crank.translate(0.068, 0.22, 0.055);
+  setLinearAttrColors(crank, 0.85, 0.9, 0.95);
+  parts.push(crank);
 
   const pole = buildTaperedCurveTube(
     [
@@ -1509,11 +1568,22 @@ export function buildFishingRodPoleGeometry(): THREE.BufferGeometry {
     ],
     0.032,
     0.011,
-    10,
+    12,
     7
   );
-  setLinearAttrColors(pole, 0.78, 0.62, 0.34);
+  setLinearAttrColors(pole, 0.78, 0.62, 0.32);
   parts.push(pole);
+
+  for (const [gx, gy, gz] of [
+    [0, 0.65, 0.16],
+    [0, 1.16, 0.44],
+    [0, 1.48, 0.86],
+  ]) {
+    const guide = new THREE.TorusGeometry(0.022, 0.007, 5, 10);
+    guide.translate(gx, gy, gz);
+    setLinearAttrColors(guide, 0.94, 0.78, 0.34);
+    parts.push(guide);
+  }
 
   return safeMerge(parts, new THREE.CapsuleGeometry(0.03, 1.2, 5, 8));
 }
@@ -1960,47 +2030,110 @@ export function buildWillowCanopyGeometry(): THREE.BufferGeometry {
   return safeMerge(parts, new THREE.SphereGeometry(1.1, 10, 8));
 }
 
-// 3D Wooden/Shell Spear & Fire Spear for Ocean Spearfishing & Hunting!
+// 3D Crafted Hunter Spear & Molten Fire Spear for Ocean Spearfishing & Hunting!
 export function buildSpearToolGeometry(isFireSpear = false): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
+
+  // Tapered hardwood shaft
   const shaft = buildTaperedCurveTube(
     [
-      new THREE.Vector3(0, -0.45, 0),
+      new THREE.Vector3(0, -0.5, 0),
       new THREE.Vector3(0, 0.45, 0.01),
       new THREE.Vector3(0, 1.48, 0),
     ],
-    0.036,
-    0.028,
-    8,
-    7
+    0.038,
+    0.029,
+    10,
+    8
   );
-  setLinearAttrColors(shaft, 0.56, 0.34, 0.16);
+  setLinearAttrColors(shaft, isFireSpear ? 0.34 : 0.54, isFireSpear ? 0.18 : 0.32, isFireSpear ? 0.1 : 0.14);
   parts.push(shaft);
 
-  const wrap = new THREE.SphereGeometry(0.055, 8, 6);
-  wrap.scale(1, 1.4, 1);
-  wrap.translate(0, 1.42, 0);
-  setLinearAttrColors(wrap, 0.92, 0.8, 0.54);
-  parts.push(wrap);
+  // Brass counterweight butt spike
+  const buttSpike = new THREE.ConeGeometry(0.036, 0.14, 7);
+  buttSpike.rotateX(Math.PI);
+  buttSpike.translate(0, -0.54, 0);
+  setLinearAttrColors(buttSpike, 0.92, 0.72, 0.22);
+  parts.push(buttSpike);
 
-  const tip = new THREE.SphereGeometry(0.095, 10, 8);
+  // Braided leather hand grip near center
+  const grip = new THREE.CapsuleGeometry(0.044, 0.26, 4, 8);
+  grip.translate(0, 0.15, 0.008);
+  setLinearAttrColors(grip, 0.28, 0.14, 0.07);
+  parts.push(grip);
+
+  // Twin lashing collar rings + braided cord wrap
+  for (const ry of [1.34, 1.4, 1.46]) {
+    const ring = new THREE.TorusGeometry(0.044, 0.014, 5, 10);
+    ring.rotateX(Math.PI / 2);
+    ring.translate(0, ry, 0);
+    setLinearAttrColors(ring, isFireSpear ? 0.96 : 0.92, isFireSpear ? 0.64 : 0.78, isFireSpear ? 0.16 : 0.44);
+    parts.push(ring);
+  }
+
+  // Hunter feather & talisman tassels hanging under the spearhead
+  for (const side of [-1, 1]) {
+    const feather = buildCurvedLeafStrip(0.09, 0.24, 0.05, 4);
+    feather.rotateX(Math.PI * 0.85);
+    feather.rotateZ(side * 0.28);
+    feather.translate(side * 0.045, 1.38, -0.02);
+    if (isFireSpear) {
+      setLinearAttrColors(feather, 1.0, 0.44, 0.12);
+    } else {
+      setLinearAttrColors(feather, side > 0 ? 0.14 : 0.94, side > 0 ? 0.78 : 0.32, side > 0 ? 0.72 : 0.24);
+    }
+    parts.push(feather);
+  }
+
+  // Sculpted central leaf spearhead with bright honed edges
+  const tip = new THREE.SphereGeometry(0.115, 12, 10);
   const pos = tip.attributes.position;
+  const cols = new Float32Array(pos.count * 3);
+  const c = new THREE.Color();
   for (let i = 0; i < pos.count; i += 1) {
     const x = pos.getX(i);
     const y = pos.getY(i);
     const z = pos.getZ(i);
-    const t = THREE.MathUtils.clamp((y / 0.095 + 1) * 0.5, 0, 1);
-    const taper = Math.max(0.08, 1 - t * 0.92);
-    pos.setXYZ(i, x * 0.72 * taper, y * 2.4, z * 0.34 * taper);
+    const t = THREE.MathUtils.clamp((y / 0.115 + 1) * 0.5, 0, 1);
+    const flare = t < 0.28 ? 0.65 + (t / 0.28) * 0.55 : Math.max(0.06, 1.2 - ((t - 0.28) / 0.72) * 1.14);
+    pos.setXYZ(i, x * 0.88 * flare, y * 2.55, z * 0.3 * flare);
+
+    if (isFireSpear) {
+      c.setRGB(
+        1.0,
+        THREE.MathUtils.lerp(0.28, 0.92, t),
+        THREE.MathUtils.lerp(0.06, 0.36, t),
+        THREE.SRGBColorSpace
+      );
+    } else {
+      c.setRGB(
+        THREE.MathUtils.lerp(0.55, 0.98, t),
+        THREE.MathUtils.lerp(0.66, 0.99, t),
+        THREE.MathUtils.lerp(0.76, 1.0, t),
+        THREE.SRGBColorSpace
+      );
+    }
+    cols[i * 3] = c.r;
+    cols[i * 3 + 1] = c.g;
+    cols[i * 3 + 2] = c.b;
   }
+  tip.setAttribute('color', new THREE.BufferAttribute(cols, 3));
   tip.computeVertexNormals();
-  tip.translate(0, 1.62, 0);
-  if (isFireSpear) {
-    setLinearAttrColors(tip, 1.0, 0.46, 0.12);
-  } else {
-    setLinearAttrColors(tip, 0.88, 0.94, 0.98);
-  }
+  tip.translate(0, 1.68, 0);
   parts.push(tip);
+
+  // Twin wicked side barbs
+  for (const side of [-1, 1]) {
+    const barb = new THREE.ConeGeometry(0.032, 0.14, 6);
+    barb.rotateZ(side * 2.38);
+    barb.translate(side * 0.082, 1.5, 0);
+    if (isFireSpear) {
+      setLinearAttrColors(barb, 1.0, 0.58, 0.12);
+    } else {
+      setLinearAttrColors(barb, 0.86, 0.92, 0.98);
+    }
+    parts.push(barb);
+  }
 
   return safeMerge(parts, new THREE.CapsuleGeometry(0.03, 1.8, 5, 7));
 }
@@ -2156,76 +2289,172 @@ export function buildBoatCradleGeometry(): THREE.BufferGeometry {
   return safeMerge(parts, new THREE.CapsuleGeometry(0.7, 2.0, 6, 8));
 }
 
-// Hunting Bow, Arrow, and Storm Hammer for the 4-Weapon Arsenal
+// Ornate Recurve Hunting Bow, Feathered Broadhead Arrow, and Storm-Forged Hammer
 export function buildBowToolGeometry(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
+
+  // Recurve double-bend wooden stave
   const stave = buildTaperedCurveTube(
     [
-      new THREE.Vector3(0, -0.58, -0.18),
-      new THREE.Vector3(0, -0.28, 0.16),
-      new THREE.Vector3(0, 0, 0.24),
-      new THREE.Vector3(0, 0.28, 0.16),
-      new THREE.Vector3(0, 0.58, -0.18),
+      new THREE.Vector3(0, -0.66, -0.14),
+      new THREE.Vector3(0, -0.46, -0.22),
+      new THREE.Vector3(0, -0.24, 0.16),
+      new THREE.Vector3(0, 0, 0.25),
+      new THREE.Vector3(0, 0.24, 0.16),
+      new THREE.Vector3(0, 0.46, -0.22),
+      new THREE.Vector3(0, 0.66, -0.14),
     ],
-    0.036,
-    0.028,
-    10,
-    7
+    0.034,
+    0.034,
+    16,
+    8
   );
-  setLinearAttrColors(stave, 0.64, 0.38, 0.16);
+  setLinearAttrColors(stave, 0.58, 0.31, 0.12);
   parts.push(stave);
 
-  const grip = new THREE.CapsuleGeometry(0.044, 0.22, 4, 7);
-  grip.translate(0, 0, 0.23);
-  setLinearAttrColors(grip, 0.86, 0.66, 0.34);
+  // Carved ivory/bone horn nock tips at top & bottom limb ends
+  for (const sy of [-1, 1]) {
+    const nock = new THREE.ConeGeometry(0.028, 0.11, 7);
+    nock.rotateX(sy > 0 ? -0.55 : Math.PI + 0.55);
+    nock.translate(0, sy * 0.68, -0.11);
+    setLinearAttrColors(nock, 0.98, 0.94, 0.82);
+    parts.push(nock);
+  }
+
+  // Leather stitched riser grip + golden brass bands
+  const grip = new THREE.CapsuleGeometry(0.046, 0.22, 5, 8);
+  grip.translate(0, 0, 0.25);
+  setLinearAttrColors(grip, 0.34, 0.17, 0.08);
   parts.push(grip);
 
-  const bowString = new THREE.CapsuleGeometry(0.011, 1.14, 3, 6);
-  bowString.translate(0, 0, -0.18);
-  setLinearAttrColors(bowString, 0.96, 0.94, 0.86);
+  for (const gy of [-0.12, 0.12]) {
+    const band = new THREE.TorusGeometry(0.044, 0.012, 5, 10);
+    band.rotateX(Math.PI / 2);
+    band.translate(0, gy, 0.23);
+    setLinearAttrColors(band, 0.96, 0.76, 0.24);
+    parts.push(band);
+  }
+
+  // Taut bowstring
+  const bowString = new THREE.CapsuleGeometry(0.01, 1.32, 3, 6);
+  bowString.translate(0, 0, -0.15);
+  setLinearAttrColors(bowString, 0.97, 0.95, 0.88);
   parts.push(bowString);
+
+  // Nocked feathered arrow ready across the bow rest
+  const arrowShaft = new THREE.CapsuleGeometry(0.016, 0.68, 4, 6);
+  arrowShaft.rotateX(Math.PI / 2);
+  arrowShaft.translate(0.028, 0.03, 0.18);
+  setLinearAttrColors(arrowShaft, 0.74, 0.52, 0.26);
+  parts.push(arrowShaft);
+
+  const arrowTip = new THREE.ConeGeometry(0.04, 0.13, 6);
+  arrowTip.rotateX(Math.PI / 2);
+  arrowTip.translate(0.028, 0.03, 0.56);
+  setLinearAttrColors(arrowTip, 0.92, 0.96, 1.0);
+  parts.push(arrowTip);
+
+  const arrowFletch = new THREE.SphereGeometry(0.048, 6, 5);
+  arrowFletch.scale(0.28, 0.9, 1.5);
+  arrowFletch.translate(0.028, 0.03, -0.12);
+  setLinearAttrColors(arrowFletch, 0.96, 0.28, 0.22);
+  parts.push(arrowFletch);
 
   return safeMerge(parts, new THREE.CapsuleGeometry(0.04, 1.1, 4, 6));
 }
 
 export function buildArrowGeometry(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
-  const shaft = new THREE.CapsuleGeometry(0.022, 0.72, 4, 6);
+  const shaft = new THREE.CapsuleGeometry(0.02, 0.76, 4, 6);
   shaft.rotateX(Math.PI / 2);
-  setLinearAttrColors(shaft, 0.68, 0.44, 0.2);
+  setLinearAttrColors(shaft, 0.7, 0.46, 0.22);
   parts.push(shaft);
 
-  const tip = new THREE.SphereGeometry(0.068, 8, 6);
-  tip.scale(0.65, 0.42, 1.65);
-  tip.translate(0, 0, 0.42);
-  setLinearAttrColors(tip, 0.92, 0.96, 1.0);
+  const ferrule = new THREE.TorusGeometry(0.024, 0.008, 4, 8);
+  ferrule.translate(0, 0, 0.34);
+  setLinearAttrColors(ferrule, 0.95, 0.76, 0.26);
+  parts.push(ferrule);
+
+  const tip = new THREE.ConeGeometry(0.056, 0.16, 6);
+  tip.rotateX(Math.PI / 2);
+  tip.scale(1.0, 0.45, 1.0);
+  tip.translate(0, 0, 0.44);
+  setLinearAttrColors(tip, 0.92, 0.97, 1.0);
   parts.push(tip);
 
-  const fletch = new THREE.SphereGeometry(0.06, 6, 5);
-  fletch.scale(0.28, 0.85, 1.4);
-  fletch.translate(0, 0, -0.34);
-  setLinearAttrColors(fletch, 0.98, 0.35, 0.21);
-  parts.push(fletch);
+  for (let v = 0; v < 3; v += 1) {
+    const fletch = new THREE.SphereGeometry(0.058, 6, 5);
+    fletch.scale(0.24, 0.88, 1.45);
+    fletch.rotateZ((v * Math.PI * 2) / 3);
+    fletch.translate(0, 0, -0.34);
+    setLinearAttrColors(fletch, v === 0 ? 0.98 : 0.94, v === 0 ? 0.76 : 0.28, 0.2);
+    parts.push(fletch);
+  }
 
   return safeMerge(parts, new THREE.CapsuleGeometry(0.025, 0.7, 4, 6));
 }
 
 export function buildHammerToolGeometry(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
-  const handle = new THREE.CapsuleGeometry(0.04, 1.18, 5, 7);
-  handle.translate(0, 0.5, 0);
-  setLinearAttrColors(handle, 0.56, 0.34, 0.16);
+
+  // Thick carved hardwood haft
+  const handle = buildTaperedCurveTube(
+    [
+      new THREE.Vector3(0, -0.12, 0),
+      new THREE.Vector3(0, 0.45, 0.015),
+      new THREE.Vector3(0, 1.15, 0),
+    ],
+    0.044,
+    0.038,
+    10,
+    8
+  );
+  setLinearAttrColors(handle, 0.46, 0.24, 0.11);
   parts.push(handle);
 
-  const head = buildSculptedStoneSlabGeometry(0.28, 0.26, 0.54, 4.2);
-  head.translate(0, 1.08, 0);
-  setLinearAttrColors(head, 0.54, 0.62, 0.74);
+  // Leather grip + brass pommel + neck collar
+  const grip = new THREE.CapsuleGeometry(0.052, 0.26, 4, 8);
+  grip.translate(0, 0.1, 0);
+  setLinearAttrColors(grip, 0.28, 0.14, 0.06);
+  parts.push(grip);
+
+  const pommel = new THREE.SphereGeometry(0.056, 8, 6);
+  pommel.translate(0, -0.14, 0);
+  setLinearAttrColors(pommel, 0.96, 0.76, 0.24);
+  parts.push(pommel);
+
+  const neckCollar = new THREE.TorusGeometry(0.056, 0.016, 6, 12);
+  neckCollar.rotateX(Math.PI / 2);
+  neckCollar.translate(0, 0.93, 0);
+  setLinearAttrColors(neckCollar, 0.96, 0.76, 0.24);
+  parts.push(neckCollar);
+
+  // Sculpted storm-steel hammer head
+  const head = buildSculptedStoneSlabGeometry(0.3, 0.28, 0.56, 4.2);
+  head.translate(0, 1.09, 0);
+  setLinearAttrColors(head, 0.46, 0.56, 0.7);
   parts.push(head);
 
-  const goldBand = new THREE.TorusGeometry(0.14, 0.032, 6, 12);
-  goldBand.translate(0, 1.08, 0);
-  setLinearAttrColors(goldBand, 0.98, 0.78, 0.24);
-  parts.push(goldBand);
+  // Twin beveled bright striking plates + gold lightning bands
+  for (const side of [-1, 1]) {
+    const face = new THREE.CylinderGeometry(0.145, 0.165, 0.06, 8);
+    face.rotateX(Math.PI / 2);
+    face.translate(0, 1.09, side * 0.29);
+    setLinearAttrColors(face, 0.86, 0.92, 0.98);
+    parts.push(face);
+
+    const goldBand = new THREE.TorusGeometry(0.155, 0.024, 6, 12);
+    goldBand.translate(0, 1.09, side * 0.16);
+    setLinearAttrColors(goldBand, 0.98, 0.78, 0.24);
+    parts.push(goldBand);
+  }
+
+  // Glowing storm-cyan gem crown on top of the hammer
+  const gem = new THREE.OctahedronGeometry(0.085, 0);
+  gem.scale(0.9, 1.15, 0.9);
+  gem.translate(0, 1.25, 0);
+  setLinearAttrColors(gem, 0.34, 0.92, 1.0);
+  parts.push(gem);
 
   return safeMerge(parts, new THREE.CapsuleGeometry(0.06, 1.1, 4, 6));
 }
@@ -2820,5 +3049,313 @@ export function buildTempleRelicCrownGeo(): THREE.BufferGeometry {
 
   return safeMerge(parts, new THREE.OctahedronGeometry(0.3, 0));
 }
+
+// --- 4 Diverse New Island Tree Species (Baobab, Bamboo, Mangrove, Maple) ---
+
+export function buildBaobabTrunkGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  // Thick sculpted bottle-shaped trunk
+  const pts = [
+    new THREE.Vector2(0.0, 0.0),
+    new THREE.Vector2(0.76, 0.0),
+    new THREE.Vector2(0.68, 0.65),
+    new THREE.Vector2(0.74, 1.65),
+    new THREE.Vector2(0.56, 2.75),
+    new THREE.Vector2(0.42, 3.25),
+    new THREE.Vector2(0.0, 3.3),
+  ];
+  const trunk = new THREE.LatheGeometry(pts, 12);
+  setLinearAttrColors(trunk, 0.56, 0.42, 0.31);
+  parts.push(trunk);
+
+  // Heavy spreading upper limbs radiating into umbrella crown
+  for (let i = 0; i < 4; i += 1) {
+    const a = (i / 4) * Math.PI * 2 + 0.35;
+    const limb = buildTaperedCurveTube(
+      [
+        new THREE.Vector3(Math.cos(a) * 0.24, 2.85, Math.sin(a) * 0.24),
+        new THREE.Vector3(Math.cos(a) * 0.95, 3.45, Math.sin(a) * 0.95),
+        new THREE.Vector3(Math.cos(a) * 1.42, 3.72, Math.sin(a) * 1.42),
+      ],
+      0.24,
+      0.1,
+      5,
+      6
+    );
+    setLinearAttrColors(limb, 0.52, 0.39, 0.28);
+    parts.push(limb);
+  }
+  return safeMerge(parts, new THREE.CylinderGeometry(0.5, 0.72, 3.4, 10));
+}
+
+export function buildBaobabCanopyGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const pads = [
+    { x: 0, y: 4.02, z: 0, r: 1.45, s: 1.2 },
+    { x: 1.28, y: 3.78, z: 0.35, r: 1.05, s: 2.3 },
+    { x: -1.18, y: 3.82, z: -0.4, r: 1.08, s: 3.7 },
+    { x: 0.25, y: 3.8, z: 1.25, r: 1.02, s: 5.1 },
+    { x: -0.22, y: 3.78, z: -1.25, r: 1.04, s: 6.4 },
+  ];
+  for (const pad of pads) {
+    const tuft = buildOrganicLeafSprayTuple(pad.r, pad.s, 8, 0.46);
+    tuft.translate(pad.x, pad.y, pad.z);
+    parts.push(tuft);
+  }
+  return safeMerge(parts, new THREE.SphereGeometry(1.5, 8, 6));
+}
+
+export function buildBambooTrunkGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const culms = [
+    { x: 0, z: 0, h: 4.3, leanX: 0.14, leanZ: 0.06, r: 0.095 },
+    { x: 0.24, z: 0.14, h: 3.8, leanX: 0.26, leanZ: -0.1, r: 0.082 },
+    { x: -0.22, z: 0.18, h: 3.55, leanX: -0.22, leanZ: 0.16, r: 0.08 },
+    { x: 0.06, z: -0.24, h: 3.95, leanX: -0.1, leanZ: -0.24, r: 0.086 },
+  ];
+  for (const c of culms) {
+    const stalk = buildTaperedCurveTube(
+      [
+        new THREE.Vector3(c.x, 0, c.z),
+        new THREE.Vector3(c.x + c.leanX * 0.4, c.h * 0.5, c.z + c.leanZ * 0.4),
+        new THREE.Vector3(c.x + c.leanX, c.h, c.z + c.leanZ),
+      ],
+      c.r,
+      c.r * 0.65,
+      8,
+      6,
+      0.085
+    );
+    setLinearAttrColors(stalk, 0.44, 0.74, 0.28);
+    parts.push(stalk);
+  }
+  return safeMerge(parts, new THREE.CylinderGeometry(0.08, 0.1, 4.0, 6));
+}
+
+export function buildBambooCanopyGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const crowns = [
+    { x: 0.14, y: 4.05, z: 0.06, s: 1.0 },
+    { x: 0.5, y: 3.55, z: 0.04, s: 0.85 },
+    { x: -0.44, y: 3.35, z: 0.34, s: 0.82 },
+    { x: -0.04, y: 3.7, z: -0.48, s: 0.86 },
+  ];
+  for (let idx = 0; idx < crowns.length; idx += 1) {
+    const cr = crowns[idx];
+    for (let l = 0; l < 6; l += 1) {
+      const a = (l / 6) * Math.PI * 2 + idx * 0.4;
+      const leaf = buildCurvedLeafStrip(0.24 * cr.s, 0.92 * cr.s, 0.36 * cr.s, 4);
+      leaf.rotateZ(0.48);
+      leaf.rotateY(a);
+      leaf.translate(cr.x, cr.y - 0.15, cr.z);
+      setLinearAttrColors(leaf, 0.34, 0.78 + (l % 2) * 0.1, 0.26);
+      parts.push(leaf);
+    }
+  }
+  return safeMerge(parts, new THREE.SphereGeometry(0.9, 7, 5));
+}
+
+export function buildMangroveTrunkGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  // Elevated central stem supported by 6 arched aerial prop roots
+  const stem = buildTaperedCurveTube(
+    [new THREE.Vector3(0, 0.9, 0), new THREE.Vector3(0.08, 2.0, -0.05), new THREE.Vector3(-0.04, 2.95, 0.04)],
+    0.26,
+    0.16,
+    7,
+    7
+  );
+  setLinearAttrColors(stem, 0.48, 0.34, 0.24);
+  parts.push(stem);
+
+  for (let i = 0; i < 6; i += 1) {
+    const a = (i / 6) * Math.PI * 2 + (i % 2) * 0.18;
+    const spread = 0.82 + (i % 2) * 0.18;
+    const propRoot = buildTaperedCurveTube(
+      [
+        new THREE.Vector3(Math.cos(a) * 0.14, 1.32 - (i % 2) * 0.2, Math.sin(a) * 0.14),
+        new THREE.Vector3(Math.cos(a) * spread * 0.65, 0.72, Math.sin(a) * spread * 0.65),
+        new THREE.Vector3(Math.cos(a) * spread, -0.15, Math.sin(a) * spread),
+      ],
+      0.085,
+      0.055,
+      6,
+      5
+    );
+    setLinearAttrColors(propRoot, 0.42, 0.29, 0.2);
+    parts.push(propRoot);
+  }
+  return safeMerge(parts, new THREE.CylinderGeometry(0.2, 0.35, 2.8, 8));
+}
+
+export function buildMangroveCanopyGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const tufts = [
+    { x: 0, y: 3.1, z: 0, r: 1.05, s: 1.4 },
+    { x: 0.78, y: 2.75, z: 0.32, r: 0.84, s: 2.9 },
+    { x: -0.74, y: 2.8, z: -0.26, r: 0.88, s: 4.2 },
+    { x: 0.15, y: 2.7, z: -0.76, r: 0.82, s: 5.8 },
+  ];
+  for (const tf of tufts) {
+    const spray = buildOrganicLeafSprayTuple(tf.r, tf.s, 7, 0.62);
+    spray.translate(tf.x, tf.y, tf.z);
+    parts.push(spray);
+  }
+  return safeMerge(parts, new THREE.SphereGeometry(1.1, 8, 6));
+}
+
+export function buildMapleTrunkGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const main = buildTaperedCurveTube(
+    [
+      new THREE.Vector3(0, 0, 0),
+      new THREE.Vector3(-0.08, 1.15, 0.05),
+      new THREE.Vector3(0.06, 2.35, -0.04),
+      new THREE.Vector3(0, 3.05, 0),
+    ],
+    0.28,
+    0.14,
+    8,
+    7
+  );
+  setLinearAttrColors(main, 0.44, 0.3, 0.22);
+  parts.push(main);
+  for (let i = 0; i < 3; i += 1) {
+    const a = (i / 3) * Math.PI * 2 + 0.5;
+    const br = buildTaperedCurveTube(
+      [
+        new THREE.Vector3(0, 2.1, 0),
+        new THREE.Vector3(Math.cos(a) * 0.68, 2.72, Math.sin(a) * 0.68),
+      ],
+      0.11,
+      0.06,
+      4,
+      5
+    );
+    setLinearAttrColors(br, 0.44, 0.3, 0.22);
+    parts.push(br);
+  }
+  return safeMerge(parts, new THREE.CylinderGeometry(0.18, 0.28, 3.0, 7));
+}
+
+export function buildMapleCanopyGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const clusters = [
+    { x: 0, y: 3.45, z: 0, r: 1.08, s: 1.1 },
+    { x: 0.78, y: 2.95, z: 0.4, r: 0.85, s: 2.5 },
+    { x: -0.76, y: 3.05, z: 0.35, r: 0.88, s: 4.1 },
+    { x: 0.04, y: 2.95, z: -0.82, r: 0.86, s: 5.4 },
+  ];
+  for (const cl of clusters) {
+    const spray = buildOrganicLeafSprayTuple(cl.r, cl.s, 8, 0.66);
+    spray.translate(cl.x, cl.y, cl.z);
+    parts.push(spray);
+  }
+  return safeMerge(parts, new THREE.SphereGeometry(1.15, 8, 6));
+}
+
+// --- 4 Diverse New Ground Flora Species (Monstera, Agave, Orchid, Night Bloom) ---
+
+export function buildMonsteraPlantGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < 5; i += 1) {
+    const a = (i / 5) * Math.PI * 2 + (i % 2) * 0.2;
+    const stem = buildTaperedCurveTube(
+      [new THREE.Vector3(0, 0, 0), new THREE.Vector3(Math.cos(a) * 0.18, 0.32 + (i % 2) * 0.1, Math.sin(a) * 0.18)],
+      0.026,
+      0.016,
+      4,
+      5
+    );
+    setLinearAttrColors(stem, 0.2, 0.56, 0.24);
+    parts.push(stem);
+
+    const leaf = buildCurvedLeafStrip(0.32, 0.42, 0.16, 4);
+    leaf.rotateX(1.02);
+    leaf.rotateY(a);
+    leaf.translate(Math.cos(a) * 0.18, 0.32 + (i % 2) * 0.1, Math.sin(a) * 0.18);
+    setLinearAttrColors(leaf, 0.16, 0.66 + (i % 2) * 0.08, 0.28);
+    parts.push(leaf);
+  }
+  return safeMerge(parts, new THREE.SphereGeometry(0.24, 6, 5));
+}
+
+export function buildAgaveSucculentGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  for (let ring = 0; ring < 2; ring += 1) {
+    const count = ring === 0 ? 7 : 5;
+    for (let i = 0; i < count; i += 1) {
+      const a = (i / count) * Math.PI * 2 + ring * 0.32;
+      const blade = buildCurvedLeafStrip(0.15 - ring * 0.03, 0.52 - ring * 0.1, 0.08, 4);
+      blade.rotateZ(ring === 0 ? 0.68 : 0.32);
+      blade.rotateY(a);
+      setLinearAttrColors(blade, 0.32 + ring * 0.06, 0.68 + ring * 0.06, 0.56);
+      parts.push(blade);
+    }
+  }
+  return safeMerge(parts, new THREE.ConeGeometry(0.22, 0.45, 7));
+}
+
+export function buildOrchidBloomGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const stalk = buildTaperedCurveTube(
+    [new THREE.Vector3(0, 0, 0), new THREE.Vector3(0.06, 0.26, 0.02), new THREE.Vector3(0.14, 0.52, -0.02)],
+    0.022,
+    0.012,
+    5,
+    5
+  );
+  setLinearAttrColors(stalk, 0.22, 0.6, 0.24);
+  parts.push(stalk);
+
+  for (let b = 0; b < 3; b += 1) {
+    const t = 0.48 + b * 0.24;
+    const by = t * 0.52;
+    const bx = t * 0.14;
+    for (let p = 0; p < 5; p += 1) {
+      const pa = (p / 5) * Math.PI * 2 + b * 0.4;
+      const petal = buildCurvedLeafStrip(0.075, 0.11, 0.025, 2);
+      petal.rotateX(1.28);
+      petal.rotateY(pa);
+      petal.translate(bx, by, 0);
+      setLinearAttrColors(petal, 0.98, 0.94, 0.99);
+      parts.push(petal);
+    }
+    const lip = new THREE.SphereGeometry(0.032, 6, 5);
+    lip.translate(bx, by, 0.02);
+    setLinearAttrColors(lip, 1.0, 0.84, 0.24);
+    parts.push(lip);
+  }
+  return safeMerge(parts, new THREE.SphereGeometry(0.14, 6, 5));
+}
+
+export function buildNightBloomGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const stem = buildTaperedCurveTube(
+    [new THREE.Vector3(0, 0, 0), new THREE.Vector3(-0.02, 0.18, 0), new THREE.Vector3(0, 0.36, 0)],
+    0.024,
+    0.014,
+    4,
+    5
+  );
+  setLinearAttrColors(stem, 0.18, 0.52, 0.48);
+  parts.push(stem);
+
+  for (let i = 0; i < 6; i += 1) {
+    const a = (i / 6) * Math.PI * 2;
+    const petal = buildCurvedLeafStrip(0.095, 0.19, 0.06, 3);
+    petal.rotateX(1.12);
+    petal.rotateY(a);
+    petal.translate(0, 0.35, 0);
+    setLinearAttrColors(petal, 0.48, 0.92, 1.0);
+    parts.push(petal);
+  }
+  const core = new THREE.SphereGeometry(0.056, 7, 5);
+  core.translate(0, 0.39, 0);
+  setLinearAttrColors(core, 0.96, 0.98, 0.56);
+  parts.push(core);
+  return safeMerge(parts, new THREE.SphereGeometry(0.14, 6, 5));
+}
+
 
 

@@ -183,17 +183,17 @@ test('rod fishing works immediately without spear, rain boosts fishing speed & y
   assert.equal(state.cookedFish, 1);
 });
 
-test('campfire levels 1 to 5 unlock roasted banana, bow, hammer, and wooden boat build & sea voyage', () => {
-  const world = generateIslandWorld('survival-fire-lv5-boat');
+test('campfire levels unlock roasted banana, bow, hammer, and endgame rescue ship blocks early rush until prerequisites are met', () => {
+  const world = generateIslandWorld('survival-fire-lv7-ship');
   const state = createSurvivalState(world);
   const camp = CONFIG.ISLAND.CAMPFIRE;
   const boatPad = state.buildPads.find((p) => p.id === 'boat')!;
   assert.ok(boatPad);
 
-  // Campfire starts unlit -> move near campfire, ignite (Lv 1), then stoke to Lv 5
+  // Campfire starts unlit -> move near campfire, ignite (Lv 1), then test progression
   assert.equal(state.fireLit, false);
   assert.equal(state.fireLevel, 0);
-  state.stashed.wood = 42;
+  state.stashed.wood = 80;
   stepSurvivalSystem(state, camp.CX + 1, camp.CZ, false, 0.1);
   assert.equal(state.nearCampfire, true);
   assert.equal(stokeCampfire(state), false, 'must ignite unlit campfire before stoking');
@@ -221,22 +221,38 @@ test('campfire levels 1 to 5 unlock roasted banana, bow, hammer, and wooden boat
   assert.equal(state.fireLevel, 4);
   assert.equal(state.unlockedWeapons.hammer, true);
 
-  // Boat pad before Lv 5 is blocked with need_fire_level
+  // Early ship rush is blocked by missing camp buildings first!
   stepSurvivalSystem(state, boatPad.x, boatPad.z, false, 0.1, undefined, false);
   assert.equal(state.focusedTarget?.id, 'boat');
+  assert.equal(state.focusedTarget?.blockedReason, 'need_camp_buildings');
+
+  // Satisfy camp buildings -> blocked by buried temple relic
+  state.buildings.shelter = true;
+  state.buildings.rack = true;
+  state.buildings.pier = true;
+  stepSurvivalSystem(state, boatPad.x, boatPad.z, false, 0.1, undefined, false);
+  assert.equal(state.focusedTarget?.blockedReason, 'need_temple_relic');
+
+  // Satisfy buried temple relic -> blocked by fire level (< BOAT_MIN_FIRE_LEVEL = 7)
+  state.templeRelicClaimed = true;
+  stepSurvivalSystem(state, boatPad.x, boatPad.z, false, 0.1, undefined, false);
   assert.equal(state.focusedTarget?.blockedReason, 'need_fire_level');
 
-  // Return to campfire and stoke to Lv 5, then up to MAX_FIRE_LEVEL (10)
+  // Return to campfire and stoke up to MAX_FIRE_LEVEL (10)
   stepSurvivalSystem(state, camp.CX + 1, camp.CZ, false, 0.1);
-  assert.equal(stokeCampfire(state), true); // Lv 5!
-  assert.equal(state.fireLevel, 5);
   while (state.fireLevel < CONFIG.SURVIVAL.MAX_FIRE_LEVEL) {
     assert.equal(stokeCampfire(state), true);
   }
   assert.equal(state.fireLevel, CONFIG.SURVIVAL.MAX_FIRE_LEVEL);
   assert.equal(stokeCampfire(state), false, 'cannot exceed max fire level 10');
 
-  // Now stand at boat pad and build the wooden boat!
+  // With fire >= 7 but player level < 7 -> blocked by need_player_level
+  state.playerLevel = CONFIG.SURVIVAL.VICTORY_MIN_LEVEL - 1;
+  stepSurvivalSystem(state, boatPad.x, boatPad.z, false, 0.1, undefined, false);
+  assert.equal(state.focusedTarget?.blockedReason, 'need_player_level');
+
+  // Raise player level to VICTORY_MIN_LEVEL (7) and build the rescue ship!
+  state.playerLevel = CONFIG.SURVIVAL.VICTORY_MIN_LEVEL;
   const bStart = stepSurvivalSystem(state, boatPad.x, boatPad.z, false, 0.4, undefined, true);
   assert.equal(bStart.builtUpgrade, undefined);
   assert.equal(state.activeAction, 'build');
@@ -245,10 +261,8 @@ test('campfire levels 1 to 5 unlock roasted banana, bow, hammer, and wooden boat
   assert.equal(bDone.builtUpgrade.id, 'boat');
   assert.equal(state.buildings.boat, true);
 
-  // After building boat below VICTORY_MIN_LEVEL, interacting at boat pad launches a repeatable sea voyage!
+  // If playerLevel drops below VICTORY_MIN_LEVEL or victory isn't ready, repeatable voyage works cleanly
   state.playerLevel = CONFIG.SURVIVAL.VICTORY_MIN_LEVEL - 1;
-  state.playerXp = 160;
-  state.playerXpToNext = CONFIG.PLAYER.LEVEL_XP_THRESHOLDS[CONFIG.SURVIVAL.VICTORY_MIN_LEVEL - 1];
   const coinsBefore = state.coins;
   const voyageRes = stepSurvivalSystem(state, boatPad.x, boatPad.z, false, 0.1, undefined, true);
   assert.ok(voyageRes.boatVoyageNotice);
@@ -281,10 +295,19 @@ test('upgradable weapons: bow shoots ranged arrows and hammer slams AoE shockwav
   assert.equal(state.unlockedWeapons.bow, true);
   assert.equal(state.unlockedWeapons.hammer, true);
 
-  // Equip Hunting Bow and shoot a deer from 6.5m away!
+  // Equip Hunting Bow and shoot a deer from 6m away (isolate non-target wildlife)
   assert.equal(selectWeapon(state, 'bow'), true);
   const deer = state.wildlife.actors.find((a) => a.speciesId === 'deer')!;
+  const wolf = state.wildlife.actors.find((a) => a.speciesId === 'night_wolf')!;
   assert.ok(deer);
+  assert.ok(wolf);
+  for (const actor of state.wildlife.actors) {
+    if (actor !== deer && actor !== wolf) {
+      actor.x = 220;
+      actor.z = 220;
+      actor.visible = false;
+    }
+  }
   deer.x = 18;
   deer.z = 12;
   deer.visible = true;
@@ -297,8 +320,6 @@ test('upgradable weapons: bow shoots ranged arrows and hammer slams AoE shockwav
 
   // Equip Storm Hammer and trigger AoE slam near night wolf!
   assert.equal(selectWeapon(state, 'hammer'), true);
-  const wolf = state.wildlife.actors.find((a) => a.speciesId === 'night_wolf')!;
-  assert.ok(wolf);
   wolf.x = 24;
   wolf.z = 10;
   wolf.visible = true;
@@ -534,10 +555,20 @@ test('weapon XP leveling, player level 1..10 progression, seasons, localized dis
   assert.ok(hitRes.hazardStrikes.some((s) => s.hitPlayer));
   assert.ok(state.energy < energyBeforeHit);
 
-  // 5. Victory Voyage requires boat + playerLevel >= VICTORY_MIN_LEVEL (5)
+  // 5. Victory Voyage requires all endgame prerequisites (buildings + temple relic + fire Lv7 + player Lv7)
   state.buildings.boat = true;
-  state.playerLevel = 4;
-  assert.equal(triggerVictoryVoyage(state), false);
+  state.buildings.shelter = true;
+  state.buildings.rack = true;
+  state.buildings.pier = true;
+  state.fireLevel = CONFIG.SURVIVAL.BOAT_MIN_FIRE_LEVEL;
+  state.templeRelicClaimed = false;
+  state.playerLevel = CONFIG.SURVIVAL.VICTORY_MIN_LEVEL;
+  assert.equal(triggerVictoryVoyage(state), false, 'cannot win without buried temple relic');
+
+  state.templeRelicClaimed = true;
+  state.playerLevel = CONFIG.SURVIVAL.VICTORY_MIN_LEVEL - 1;
+  assert.equal(triggerVictoryVoyage(state), false, 'cannot win below VICTORY_MIN_LEVEL');
+
   state.playerLevel = CONFIG.SURVIVAL.VICTORY_MIN_LEVEL;
   assert.equal(triggerVictoryVoyage(state), true);
   assert.equal(state.gameOutcome, 'victory');
@@ -838,9 +869,14 @@ test('post-event breather calms storms, predators can be fought with full backpa
 
   // 3. Build progress increases gradually so piece-by-piece animation is visible
   const boatPad = state.buildPads.find((p) => p.id === 'boat')!;
+  state.buildings.shelter = true;
+  state.buildings.rack = true;
+  state.buildings.pier = true;
+  state.templeRelicClaimed = true;
   state.fireLit = true;
-  state.fireLevel = 5;
-  state.stashed.wood = 20;
+  state.fireLevel = CONFIG.SURVIVAL.BOAT_MIN_FIRE_LEVEL;
+  state.playerLevel = CONFIG.SURVIVAL.VICTORY_MIN_LEVEL;
+  state.stashed.wood = CONFIG.SURVIVAL.BUILD_COSTS.boat + 4;
   selectWeapon(state, 'axe');
   stepSurvivalSystem(state, boatPad.x, boatPad.z, false, 0.2, undefined, true);
   stepSurvivalSystem(state, boatPad.x, boatPad.z, false, 0.6);
@@ -852,8 +888,7 @@ test('post-event breather calms storms, predators can be fought with full backpa
   assert.ok(bFinish.builtUpgrade);
   assert.equal(state.buildings.boat, true);
 
-  // 4. Boat voyage at playerLevel >= VICTORY_MIN_LEVEL sets boatVoyageVictoryReady
-  state.playerLevel = CONFIG.SURVIVAL.VICTORY_MIN_LEVEL;
+  // 4. Boat voyage at endgame prerequisites sets boatVoyageVictoryReady
   const vReady = stepSurvivalSystem(state, boatPad.x, boatPad.z, false, 0.1, undefined, true);
   assert.equal(vReady.boatVoyageVictoryReady, true);
 });
@@ -988,17 +1023,17 @@ test('full end-to-end playthrough scenario from island landing through boat esca
   assert.equal(craftSpear(state), true);
   assert.equal(state.hasSpear, true);
 
-  // Supply wood from continued chopping & stoke fire Lv 2..5 (unlocks bow & hammer & boat)
-  state.stashed.wood += 40;
-  for (let lv = 2; lv <= 5; lv += 1) {
+  // Supply wood from continued chopping & stoke fire Lv 2..7 (unlocks bow & hammer & ship)
+  state.stashed.wood += 90;
+  for (let lv = 2; lv <= CONFIG.SURVIVAL.BOAT_MIN_FIRE_LEVEL; lv += 1) {
     assert.equal(stokeCampfire(state), true);
     assert.equal(state.fireLevel, lv);
   }
   assert.equal(state.unlockedWeapons.bow, true);
   assert.equal(state.unlockedWeapons.hammer, true);
 
-  // 4. Build all 4 camp structures (shelter -> rack -> pier -> boat)
-  for (const padId of ['shelter', 'rack', 'pier', 'boat'] as const) {
+  // 4. Build the 3 camp structures first (shelter -> rack -> pier); boat stays locked until temple relic is claimed
+  for (const padId of ['shelter', 'rack', 'pier'] as const) {
     const pad = state.buildPads.find((p) => p.id === padId)!;
     stepSurvivalSystem(state, pad.x, pad.z, false, 0.1, world, true);
     const done = stepSurvivalSystem(state, pad.x, pad.z, false, CONFIG.SURVIVAL.BUILD_DURATION_SEC + 0.2, world);
@@ -1006,10 +1041,23 @@ test('full end-to-end playthrough scenario from island landing through boat esca
     assert.equal(state.buildings[padId], true);
   }
 
-  // 5. Inspect all 4 ancient bones -> open buried temple door
+  // Verify premature boat build is blocked before buried temple relic
+  const boatPad = state.buildPads.find((p) => p.id === 'boat')!;
+  stepSurvivalSystem(state, boatPad.x, boatPad.z, false, 0.1, world, false);
+  assert.equal(state.focusedTarget?.id, 'boat');
+  assert.equal(state.focusedTarget?.blockedReason, 'need_temple_relic');
+
+  // 5. Inspect all 4 ancient bones -> open buried temple door & claim relic
   for (const bone of state.ancientBoneSites) {
     const bRes = stepSurvivalSystem(state, bone.x, bone.z, false, 0.1, world, true);
     assert.ok(bRes.boneInspected, `expected bone ${bone.id} to be inspectable`);
+  }
+  // Clear any nearby stalker/wildlife at shipwreck entrance before testing temple door focus
+  for (const actor of state.wildlife.actors) {
+    if (Math.hypot(actor.x - CONFIG.ISLAND.SHIPWRECK.HULL_CX, actor.z - CONFIG.ISLAND.SHIPWRECK.HULL_CZ) < 12) {
+      actor.x = 220;
+      actor.z = 220;
+    }
   }
   const templeDoor = stepSurvivalSystem(
     state,
@@ -1023,12 +1071,16 @@ test('full end-to-end playthrough scenario from island landing through boat esca
   assert.ok(templeDoor.templeOpened, 'buried temple door must open once all 4 bones are inspected');
   assert.equal(state.templeRelicClaimed, true);
 
-  // 6. Player is >= VICTORY_MIN_LEVEL (5) with boat built -> launch victory voyage!
+  // 6. Now build the endgame rescue ship once playerLevel >= VICTORY_MIN_LEVEL (7) and launch victory voyage!
   assert.ok(
     state.playerLevel >= CONFIG.SURVIVAL.VICTORY_MIN_LEVEL,
     `expected playerLevel >= ${CONFIG.SURVIVAL.VICTORY_MIN_LEVEL}, got ${state.playerLevel}`
   );
-  const boatPad = state.buildPads.find((p) => p.id === 'boat')!;
+  stepSurvivalSystem(state, boatPad.x, boatPad.z, false, 0.1, world, true);
+  const boatDone = stepSurvivalSystem(state, boatPad.x, boatPad.z, false, CONFIG.SURVIVAL.BUILD_DURATION_SEC + 0.2, world);
+  assert.equal(boatDone.builtUpgrade?.id, 'boat', 'expected rescue ship to finish building in endgame');
+  assert.equal(state.buildings.boat, true);
+
   const voyageStep = stepSurvivalSystem(state, boatPad.x, boatPad.z, false, 0.1, world, true);
   assert.equal(voyageStep.boatVoyageVictoryReady, true, 'boat pad interact should trigger victory voyage cutscene');
   assert.equal(triggerVictoryVoyage(state), true);
@@ -1063,6 +1115,85 @@ test('wildlife difficulty multiplier scales predator melee strikes and venom dra
 
   assert.ok(dmgEasy < dmgNormal, `expected easy (${dmgEasy}) < normal (${dmgNormal})`);
   assert.ok(dmgNormal < dmgHard, `expected normal (${dmgNormal}) < hard (${dmgHard})`);
+});
+
+test('new tree species yield wood and cyclone, blood_moon, and solar_flare disasters function properly', () => {
+  const world = generateIslandWorld('disasters-trees-test');
+  const state = createSurvivalState(world, 0.35);
+
+  // 1. New tree species (baobab, bamboo, mangrove, maple) all create choppable wood nodes
+  for (const kind of ['baobab', 'bamboo', 'mangrove', 'maple'] as const) {
+    const node = state.nodes.find((n) => n.propKind === kind);
+    assert.ok(node, `expected harvestable node for ${kind}`);
+    assert.equal(node.kind, 'wood');
+  }
+
+  // Isolate from nodes for event tests
+  for (const node of state.nodes) {
+    node.x = 999;
+    node.z = 999;
+  }
+
+  // 2. Cyclone sets storm weather, spawns whirlwind hazards, and recovers cleanly
+  const cycWarn = triggerWorldEvent(state, 'cyclone', false);
+  assert.equal(cycWarn.kind, 'cyclone');
+  assert.equal(cycWarn.phase, 'warning');
+  stepSurvivalSystem(state, 10, 10, false, CONFIG.SURVIVAL.WORLD_EVENTS.WARNING_SEC + 0.1, world);
+  assert.equal(state.eventPhase, 'active');
+  assert.equal(state.weather, 'storm');
+  state.hazardSpawnTimer = 0.01;
+  stepSurvivalSystem(state, 10, 10, false, 0.1, world, false, false, () => 0.15);
+  assert.ok(
+    state.hazardImpacts.some((h) => h.kind === 'whirlwind'),
+    'cyclone must spawn whirlwind hazards'
+  );
+  stepSurvivalSystem(
+    state,
+    10,
+    10,
+    false,
+    CONFIG.SURVIVAL.WORLD_EVENTS.CYCLONE_DURATION_SEC + 0.2,
+    world
+  );
+  assert.equal(state.activeEvent, 'none');
+  assert.ok(state.postEventBreatherTimer >= 25);
+
+  // 3. Blood Moon activates night predators even at midday
+  state.timeOfDay = 0.35; // midday
+  triggerWorldEvent(state, 'blood_moon', true);
+  assert.equal(state.activeEvent, 'blood_moon');
+  stepSurvivalSystem(state, 10, 10, false, 0.2, world);
+  const nightWolf = state.wildlife.actors.find((a) => a.speciesId === 'night_wolf')!;
+  assert.equal(nightWolf.visible, true, 'blood moon must awaken night predators during daytime');
+  stepSurvivalSystem(
+    state,
+    10,
+    10,
+    false,
+    CONFIG.SURVIVAL.WORLD_EVENTS.BLOOD_MOON_DURATION_SEC + 0.2,
+    world
+  );
+  assert.equal(state.activeEvent, 'none');
+
+  // 4. Solar Flare spawns fireball meteor hazards and restores breather afterward
+  triggerWorldEvent(state, 'solar_flare', true);
+  assert.equal(state.activeEvent, 'solar_flare');
+  state.hazardSpawnTimer = 0.01;
+  stepSurvivalSystem(state, 10, 10, false, 0.1, world, false, false, () => 0.25);
+  assert.ok(
+    state.hazardImpacts.some((h) => h.kind === 'meteor'),
+    'solar_flare must spawn meteor fireball hazards'
+  );
+  stepSurvivalSystem(
+    state,
+    10,
+    10,
+    false,
+    CONFIG.SURVIVAL.WORLD_EVENTS.SOLAR_FLARE_DURATION_SEC + 0.2,
+    world
+  );
+  assert.equal(state.activeEvent, 'none');
+  assert.ok(state.postEventBreatherTimer >= 25);
 });
 
 

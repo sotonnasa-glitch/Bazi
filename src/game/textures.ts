@@ -77,11 +77,11 @@ export function createProceduralTextureSet(): ProceduralTextureSet {
     terrBCtx.fillStyle = '#808080';
     terrBCtx.fillRect(0, 0, 512, 512);
 
-    // Seamless low-contrast organic noise clouds using tiny overlapping varied ellipses
-    for (let i = 0; i < 240; i += 1) {
+    // Seamless organic noise clouds using overlapping varied ellipses
+    for (let i = 0; i < 320; i += 1) {
       const x = (i * 173 + (i % 7) * 29) % 512;
       const y = (i * 251 + (i % 11) * 19) % 512;
-      const r = 10 + (i % 5) * 4;
+      const r = 8 + (i % 6) * 4;
       const bright = i % 2 === 0;
       drawSoftMottle(
         terrCtx,
@@ -89,8 +89,8 @@ export function createProceduralTextureSet(): ProceduralTextureSet {
         x,
         y,
         r,
-        bright ? 'rgba(255, 255, 255, 0.14)' : 'rgba(230, 230, 230, 0.12)',
-        bright ? 'rgba(255, 255, 255, 0)' : 'rgba(230, 230, 230, 0)'
+        bright ? 'rgba(255, 255, 255, 0.2)' : 'rgba(214, 214, 214, 0.18)',
+        bright ? 'rgba(255, 255, 255, 0)' : 'rgba(214, 214, 214, 0)'
       );
       drawSoftMottle(
         terrBCtx,
@@ -98,21 +98,21 @@ export function createProceduralTextureSet(): ProceduralTextureSet {
         x,
         y,
         r * 0.9,
-        bright ? 'rgba(154, 154, 154, 0.18)' : 'rgba(104, 104, 104, 0.18)',
-        bright ? 'rgba(154, 154, 154, 0)' : 'rgba(104, 104, 104, 0)'
+        bright ? 'rgba(176, 176, 176, 0.24)' : 'rgba(84, 84, 84, 0.24)',
+        bright ? 'rgba(176, 176, 176, 0)' : 'rgba(84, 84, 84, 0)'
       );
     }
 
     // Fine organic sand grains, grass blade flecks, and soil micro-speckles
-    for (let i = 0; i < 1100; i += 1) {
+    for (let i = 0; i < 1650; i += 1) {
       const x = (i * 97 + (i % 13) * 17) % 512;
       const y = (i * 199 + (i % 17) * 23) % 512;
       const w = 1 + (i % 2);
       const h = 2 + (i % 4);
       terrCtx.fillStyle =
-        i % 3 === 0 ? 'rgba(218, 218, 218, 0.36)' : 'rgba(255, 255, 255, 0.42)';
+        i % 3 === 0 ? 'rgba(198, 198, 198, 0.44)' : 'rgba(255, 255, 255, 0.52)';
       terrBCtx.fillStyle =
-        i % 3 === 0 ? 'rgba(72, 72, 72, 0.42)' : 'rgba(198, 198, 198, 0.38)';
+        i % 3 === 0 ? 'rgba(54, 54, 54, 0.5)' : 'rgba(216, 216, 216, 0.46)';
       wrapDraw(512, (ox, oy) => {
         if (x + ox < -4 || x + ox > 516 || y + oy < -4 || y + oy > 516) return;
         terrCtx.fillRect(x + ox, y + oy, w, h);
@@ -120,8 +120,8 @@ export function createProceduralTextureSet(): ProceduralTextureSet {
       });
     }
   }
-  const terrainDetailDiffuse = toTexture(terrC, 34, 34, true);
-  const terrainDetailBump = toTexture(terrBC, 34, 34, false);
+  const terrainDetailDiffuse = toTexture(terrC, 38, 38, true);
+  const terrainDetailBump = toTexture(terrBC, 38, 38, false);
   all.push(terrainDetailDiffuse, terrainDetailBump);
 
   // 2. Carved Ancient Temple Stone + Moss Crevices (256x256)
@@ -139,15 +139,15 @@ export function createProceduralTextureSet(): ProceduralTextureSet {
       for (let col = -1; col < 5; col += 1) {
         const bx = col * tile + offset;
         const by = row * tile;
-        stCtx.fillStyle = (row + col) % 2 === 0 ? '#aeb7c2' : '#949ea9';
+        stCtx.fillStyle = (row + col) % 2 === 0 ? '#b4bdc8' : '#8f9aa6';
         stCtx.fillRect(bx + 2, by + 2, tile - 4, tile - 4);
-        stCtx.strokeStyle = '#5a6b5d';
+        stCtx.strokeStyle = '#4c6252';
         stCtx.lineWidth = 3;
         stCtx.strokeRect(bx + 1, by + 1, tile - 2, tile - 2);
 
-        stBCtx.fillStyle = '#d4d4d4';
+        stBCtx.fillStyle = '#dcdcdc';
         stBCtx.fillRect(bx + 3, by + 3, tile - 6, tile - 6);
-        stBCtx.strokeStyle = '#3a3a3a';
+        stBCtx.strokeStyle = '#303030';
         stBCtx.lineWidth = 3;
         stBCtx.strokeRect(bx + 1, by + 1, tile - 2, tile - 2);
       }
@@ -167,20 +167,22 @@ export function createProceduralTextureSet(): ProceduralTextureSet {
     woodBCtx.fillRect(0, 0, 256, 256);
     for (let i = 0; i < 8; i += 1) {
       const y = i * 32;
-      woodCtx.fillStyle = i % 2 === 0 ? '#b4753f' : '#9e6232';
+      woodCtx.fillStyle = i % 2 === 0 ? '#bc7b42' : '#9c5f2e';
       woodCtx.fillRect(0, y + 1, 256, 30);
-      woodCtx.fillStyle = '#5c3314';
+      woodCtx.fillStyle = '#4d280e';
       woodCtx.fillRect(0, y, 256, 2);
-      woodBCtx.fillStyle = '#b4b4b4';
+      woodBCtx.fillStyle = '#c4c4c4';
       woodBCtx.fillRect(0, y + 2, 256, 28);
-      woodBCtx.fillStyle = '#383838';
+      woodBCtx.fillStyle = '#2e2e2e';
       woodBCtx.fillRect(0, y, 256, 2);
     }
-    for (let i = 0; i < 42; i += 1) {
+    for (let i = 0; i < 68; i += 1) {
       const y = (i * 19 + 7) % 256;
-      const x = (i * 47) % 220;
-      woodCtx.fillStyle = 'rgba(72, 36, 12, 0.2)';
-      woodCtx.fillRect(x, y, 36, 2);
+      const x = (i * 47) % 210;
+      woodCtx.fillStyle = 'rgba(64, 30, 8, 0.25)';
+      woodCtx.fillRect(x, y, 42, 2);
+      woodBCtx.fillStyle = 'rgba(40, 40, 40, 0.28)';
+      woodBCtx.fillRect(x, y, 42, 2);
     }
   }
   const woodDiffuse = toTexture(woodC, 1, 1, true);

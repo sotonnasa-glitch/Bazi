@@ -1029,6 +1029,237 @@ export function buildSculptedAnimalRig(
       bodyGroup.add(armPivot);
       legs.push(armPivot);
     }
+  } else if (arch === 'stalker') {
+    // Terrifying Forest Horror Hunter: cracked bone skull-mask, blazing crimson eyes, curved ram horns, tattered shadowy cloak, bone trophy collar & barbed obsidian spear
+    const cloakConeGeo = new THREE.ConeGeometry(0.38, 0.94, 11);
+    const maskDomeGeo = new THREE.SphereGeometry(0.19, 12, 10);
+    const socketGeo = new THREE.SphereGeometry(0.05, 8, 6);
+    const hornTubeGeo = new THREE.ConeGeometry(0.048, 0.38, 7);
+    const fangGeo = new THREE.ConeGeometry(0.02, 0.085, 5);
+    const auraRingGeo = new THREE.RingGeometry(0.55, 0.72, 24);
+    auraRingGeo.rotateX(-Math.PI * 2 * 0.25);
+
+    const cloakShadowMat = new THREE.MeshStandardMaterial({
+      color: 0x161b18,
+      roughness: 0.92,
+      metalness: 0.06,
+    });
+    const crimsonEyeMat = new THREE.MeshStandardMaterial({
+      color: 0xff2233,
+      emissive: 0xff1122,
+      emissiveIntensity: 2.4,
+      roughness: 0.2,
+    });
+    const socketMat = new THREE.MeshStandardMaterial({
+      color: 0x090608,
+      roughness: 0.95,
+    });
+    const spearWoodMat = new THREE.MeshStandardMaterial({
+      color: 0x2c1b14,
+      roughness: 0.88,
+    });
+    const boneMat = new THREE.MeshStandardMaterial({
+      color: 0xede2c7,
+      roughness: 0.48,
+    });
+    const obsidianMat = new THREE.MeshStandardMaterial({
+      color: 0x1b1724,
+      emissive: 0x3b0816,
+      emissiveIntensity: 0.55,
+      roughness: 0.24,
+      metalness: 0.35,
+    });
+    const auraMat = new THREE.MeshBasicMaterial({
+      color: 0xff1e35,
+      transparent: true,
+      opacity: 0.48,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    disposables.push(
+      cloakConeGeo,
+      maskDomeGeo,
+      socketGeo,
+      hornTubeGeo,
+      fangGeo,
+      auraRingGeo,
+      cloakShadowMat,
+      crimsonEyeMat,
+      socketMat,
+      spearWoodMat,
+      boneMat,
+      obsidianMat,
+      auraMat
+    );
+
+    // Subtle pulsing crimson terror aura ring at stalker's feet
+    const terrorAura = new THREE.Group();
+    const auraMesh = new THREE.Mesh(auraRingGeo, auraMat);
+    auraMesh.position.y = 0.05;
+    terrorAura.add(auraMesh);
+    bodyGroup.add(terrorAura);
+    haloGroup = terrorAura;
+
+    // Tattered shadowy mantle & jagged rib-like shoulder plates
+    const cloak = new THREE.Mesh(cloakConeGeo, cloakShadowMat);
+    cloak.position.set(0, 0.68, -0.02);
+    cloak.scale.set(1.08, 1.04, 0.95);
+    cloak.castShadow = true;
+    bodyGroup.add(cloak);
+
+    const upperMantle = new THREE.Mesh(geoLib.sphere, primaryMat);
+    upperMantle.position.set(0, 1.0, 0.03);
+    upperMantle.scale.set(1.22, 0.82, 1.02);
+    upperMantle.rotation.x = 0.16;
+    upperMantle.castShadow = true;
+    bodyGroup.add(upperMantle);
+
+    // Jagged bone spikes & mossy ambush tufts around hunched shoulders
+    for (let i = 0; i < 6; i += 1) {
+      const a = (i / 6) * Math.PI * 2;
+      const tuft = new THREE.Mesh(geoLib.smallSphere, primaryMat);
+      tuft.scale.set(1.15, 0.72, 1.15);
+      tuft.position.set(Math.cos(a) * 0.26, 0.92 + (i % 2) * 0.12, Math.sin(a) * 0.22 - 0.02);
+      tuft.castShadow = true;
+      bodyGroup.add(tuft);
+
+      const shoulderSpike = new THREE.Mesh(hornTubeGeo, boneMat);
+      shoulderSpike.scale.set(0.55, 0.45, 0.55);
+      shoulderSpike.rotation.z = -Math.cos(a) * 0.65;
+      shoulderSpike.rotation.x = Math.sin(a) * 0.45;
+      shoulderSpike.position.set(Math.cos(a) * 0.3, 1.08, Math.sin(a) * 0.2);
+      bodyGroup.add(shoulderSpike);
+    }
+
+    // Bone-fang trophy necklace around chest
+    for (let n = -2; n <= 2; n += 1) {
+      const fang = new THREE.Mesh(fangGeo, boneMat);
+      fang.rotation.x = Math.PI + 0.18;
+      fang.rotation.z = n * 0.14;
+      fang.position.set(n * 0.068, 0.95 - Math.abs(n) * 0.018, 0.26);
+      bodyGroup.add(fang);
+    }
+
+    // Articulated stalking legs beneath tattered hem
+    for (const sx of [-1, 1]) {
+      const legPivot = new THREE.Group();
+      legPivot.position.set(sx * 0.13, 0.3, 0.02);
+      const leg = new THREE.Mesh(geoLib.legGeo, spearWoodMat);
+      leg.scale.set(1.0, 1.28, 1.0);
+      leg.castShadow = true;
+      legPivot.add(leg);
+      bodyGroup.add(legPivot);
+      legs.push(legPivot);
+    }
+
+    // Hunched hooded head + Carved Bone Skull-Mask with Hollow Black Sockets & Blazing Crimson Slit Eyes
+    const headPivot = new THREE.Group();
+    headPivot.position.set(0, 1.26, 0.12);
+
+    const hood = new THREE.Mesh(geoLib.sphere, cloakShadowMat);
+    hood.scale.set(0.92, 0.94, 0.96);
+    hood.position.set(0, 0.02, -0.04);
+    hood.castShadow = true;
+    headPivot.add(hood);
+
+    // Sculpted elongated bone skull mask
+    const maskFace = new THREE.Mesh(maskDomeGeo, boneMat);
+    maskFace.scale.set(0.92, 1.22, 0.62);
+    maskFace.position.set(0, -0.02, 0.14);
+    maskFace.castShadow = true;
+    headPivot.add(maskFace);
+
+    // Crimson ritual scar slash down mask center
+    const scarSlash = new THREE.Mesh(fangGeo, crimsonEyeMat);
+    scarSlash.scale.set(0.6, 1.6, 0.5);
+    scarSlash.rotation.z = 0.25;
+    scarSlash.position.set(0.01, 0.08, 0.25);
+    headPivot.add(scarSlash);
+
+    // Jagged lower skull jaw fangs
+    for (let f = -2; f <= 2; f += 1) {
+      const tooth = new THREE.Mesh(fangGeo, boneMat);
+      tooth.scale.set(0.75, 0.72, 0.75);
+      tooth.rotation.x = Math.PI;
+      tooth.position.set(f * 0.036, -0.17, 0.21 - Math.abs(f) * 0.012);
+      headPivot.add(tooth);
+    }
+
+    for (const sx of [-1, 1]) {
+      // Deep black sunken eye hollow
+      const socket = new THREE.Mesh(socketGeo, socketMat);
+      socket.scale.set(1.18, 0.85, 0.65);
+      socket.position.set(sx * 0.072, 0.035, 0.225);
+      headPivot.add(socket);
+
+      // Blazing crimson predator eye slit
+      const eyeGlow = new THREE.Mesh(geoLib.eyePupilGeo, crimsonEyeMat);
+      eyeGlow.scale.set(1.38, 0.52, 0.72);
+      eyeGlow.rotation.z = sx * -0.22;
+      eyeGlow.position.set(sx * 0.072, 0.035, 0.252);
+      headPivot.add(eyeGlow);
+
+      // Heavy sweeping curved dark-bone ram horn
+      const hornLower = new THREE.Mesh(hornTubeGeo, boneMat);
+      hornLower.scale.set(0.88, 0.88, 0.88);
+      hornLower.rotation.z = -sx * 0.58;
+      hornLower.rotation.x = 0.22;
+      hornLower.position.set(sx * 0.17, 0.22, 0.04);
+      headPivot.add(hornLower);
+
+      const hornTip = new THREE.Mesh(hornTubeGeo, obsidianMat);
+      hornTip.scale.set(0.62, 0.72, 0.62);
+      hornTip.rotation.z = sx * 0.24;
+      hornTip.rotation.x = -0.35;
+      hornTip.position.set(sx * 0.28, 0.36, -0.02);
+      headPivot.add(hornTip);
+    }
+
+    bodyGroup.add(headPivot);
+    headGroup = headPivot;
+
+    // Articulated arms: left hooked bone claw, right wicked barbed obsidian spear
+    for (const sx of [-1, 1]) {
+      const armPivot = new THREE.Group();
+      armPivot.position.set(sx * 0.3, 0.96, 0.06);
+      const arm = new THREE.Mesh(geoLib.legGeo, cloakShadowMat);
+      arm.scale.set(0.86, 1.18, 0.86);
+      arm.rotation.x = 0.5;
+      armPivot.add(arm);
+
+      if (sx < 0) {
+        for (let c = -1; c <= 1; c += 1) {
+          const claw = new THREE.Mesh(fangGeo, boneMat);
+          claw.scale.set(0.85, 1.3, 0.85);
+          claw.rotation.x = Math.PI * 0.68;
+          claw.position.set(c * 0.035, -0.26, 0.14);
+          armPivot.add(claw);
+        }
+      } else {
+        const spearShaft = new THREE.Mesh(geoLib.earCap, spearWoodMat);
+        spearShaft.scale.set(0.7, 4.1, 0.7);
+        spearShaft.rotation.x = Math.PI * 0.44;
+        spearShaft.position.set(0.03, -0.18, 0.36);
+        spearShaft.castShadow = true;
+        armPivot.add(spearShaft);
+
+        const spearTip = new THREE.Mesh(geoLib.crystalShardGeo, obsidianMat);
+        spearTip.scale.set(0.28, 0.5, 0.22);
+        spearTip.rotation.x = Math.PI * 0.44;
+        spearTip.position.set(0.03, -0.08, 0.86);
+        armPivot.add(spearTip);
+
+        const skullGuard = new THREE.Mesh(fangGeo, boneMat);
+        skullGuard.scale.set(1.2, 1.2, 1.2);
+        skullGuard.rotation.z = Math.PI * 0.5;
+        skullGuard.position.set(0.03, -0.11, 0.66);
+        armPivot.add(skullGuard);
+      }
+
+      bodyGroup.add(armPivot);
+      if (sx < 0) clawL = armPivot;
+      else clawR = armPivot;
+    }
   } else {
     // 'quadruped' | 'rabbit' | 'deer' — organic Lathe torso, tapered legs, muzzle/snout, species anatomy
     const isRabbit = spec.id === 'rabbit' || spec.id === 'squirrel';

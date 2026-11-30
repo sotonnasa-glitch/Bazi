@@ -227,3 +227,50 @@ test('night predators emerge gradually and staggered during dusk instead of popp
   assert.equal(visibleNight.length, totalPredators, 'all night predators must finish emerging by nightfall');
 });
 
+test('masked_stalker ambusher hides across multiple island regions both day and night and reveals when approached', () => {
+  const world = generateIslandWorld('wildlife-masked-stalker-test');
+  const wildlife = createWildlifeState(world, world.seed);
+
+  const stalkers = wildlife.actors.filter((a) => a.speciesId === 'masked_stalker');
+  assert.equal(stalkers.length, 6, 'should spawn 6 masked stalkers spread across island regions');
+
+  // Verify broad spatial spread across island quadrants
+  const distinctQuadrants = new Set(
+    stalkers.map((s) => `${s.homeX >= 0 ? 'E' : 'W'}${s.homeZ >= 0 ? 'S' : 'N'}`)
+  );
+  assert.ok(distinctQuadrants.size >= 3, 'masked stalkers must span at least 3 island quadrants');
+
+  const lead = stalkers[0];
+  // Far from player during daytime -> stays hidden in stealth crouch
+  stepWildlifeSystem(wildlife, 0.25, false, lead.x + 25, lead.z + 25, false, 1, false, world, null, false, 0.38, 'day');
+  assert.equal(lead.visible, true);
+  assert.equal(lead.stealthHidden, true);
+
+  // Far from player at nighttime -> still active and crouched in stealth
+  stepWildlifeSystem(wildlife, 0.25, true, lead.x + 25, lead.z + 25, false, 1, false, world, null, false, 0.90, 'night');
+  assert.equal(lead.visible, true);
+  assert.equal(lead.stealthHidden, true);
+
+  // Explorer approaches within 9.5m during daytime -> stalker emerges from camouflage and chases/telegraphs strike
+  const px = lead.x + 1.4;
+  const pz = lead.z;
+  stepWildlifeSystem(wildlife, 0.25, false, px, pz, false, 1, false, world, null, false, 0.38, 'day');
+  assert.equal(lead.stealthHidden, false, 'stalker must emerge from stealth when explorer approaches in daytime');
+  assert.equal(lead.attackState, 'windup', 'stalker must telegraph strike once within melee reach');
+
+  const strikeDay = stepWildlifeSystem(wildlife, 0.5, false, px, pz, false, 1, false, world, null, false, 0.38, 'day');
+  assert.equal(strikeDay.predatorStrikes.length, 1);
+  assert.equal(strikeDay.predatorStrikes[0].speciesId, 'masked_stalker');
+
+  // Same ambush works cleanly at night too on another stalker
+  const nightStalker = stalkers[1];
+  const npx = nightStalker.x + 1.4;
+  const npz = nightStalker.z;
+  stepWildlifeSystem(wildlife, 0.25, true, npx, npz, false, 1, false, world, null, false, 0.90, 'night');
+  assert.equal(nightStalker.stealthHidden, false);
+  const strikeNight = stepWildlifeSystem(wildlife, 0.5, true, npx, npz, false, 1, false, world, null, false, 0.90, 'night');
+  assert.equal(strikeNight.predatorStrikes.length, 1);
+  assert.equal(strikeNight.predatorStrikes[0].speciesId, 'masked_stalker');
+});
+
+
